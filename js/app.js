@@ -188,9 +188,20 @@ function nav(v, replace = false) {
 function setView(patch) { view = { ...view, ...patch }; hreplace({ v: view }); render(); }
 window.addEventListener('popstate', e => {
   if (modals.length) { popModal(); return; }
+  if (e.state?.root) { askExit(); return; }
   view = e.state?.v || { name: 'home' };
   render();
 });
+// تأكيد قبل الخروج من التطبيق بزر الرجوع
+let exiting = false;
+async function askExit() {
+  if (exiting) return;
+  if (phase !== 'app' || !store.ready) { exiting = true; history.back(); return; }
+  const ok = await confirmBox({ title: 'إغلاق التطبيق', msg: 'هل تريد إغلاق سجل المعلم؟', ok: 'إغلاق' });
+  if (ok) { exiting = true; history.back(); setTimeout(() => { try { window.close(); } catch (e) { } }, 250); }
+  else hpush({ v: view });
+}
+window.addEventListener('beforeunload', e => { if (phase === 'app' && store.mode === 'cloud' && store.sync.pending) { e.preventDefault(); e.returnValue = ''; } });
 
 function render() {
   const app = $('#app');
@@ -325,7 +336,7 @@ function vHome() {
   </div>`;
   const err = cloudErrorText() ? `<div class="strip err">⚠️ ${h(cloudErrorText())}</div>` : '';
   const bdc = c ? bd.filter(x => c.students.some(s => s.id === x.s.id)) : [];
-  const strip = bdc.length ? `<div class="strip bday" data-a="go" data-v="bdays">🎂 ${bdc.slice(0, 2).map(x => `${h(x.s.name.split(' ').slice(0, 2).join(' '))} <b>${daysText(x.nb.days)}</b>`).join(' · ')}${bdc.length > 2 ? ` · +${bdc.length - 2}` : ''}</div>` : '';
+  const strip = bdc.length ? `<div class="strip bday" data-a="go" data-v="bdays">🎂 ${bdc.slice(0, 2).map(x => `${h(x.s.name)} <b>${daysText(x.nb.days)}</b>`).join(' · ')}${bdc.length > 2 ? ` · +${bdc.length - 2}` : ''}</div>` : '';
   let body;
   if (!curTerm()) body = empty('📅', 'أنشئ سنة وفصلاً دراسياً من الإعدادات أولاً.', '<button class="btn" data-a="go" data-v="settings">الإعدادات</button>');
   else if (!c) body = empty('🏫', 'لا توجد صفوف في هذا الفصل الدراسي بعد.', '<button class="btn" data-a="class-add">إنشاء أول صف</button>');
@@ -368,7 +379,7 @@ function gradeGrid(c) {
     ${acts.map(a => `<th class="colh act" data-a="act-open" data-aid="${a.id}"><b class="an">${h(a.name)}</b><span class="m">${fmtN(Number(a.max))} درجات</span><span class="dn">${a.date ? fmtD(a.date).slice(0, 5) : ''}</span></th>`).join('')}
     </tr></thead><tbody>${c.students.map((s, i) => {
       const t = totalOf(acts, s.id);
-      const extra = `<span class="tot">${fmtN(t.sum)}/${fmtN(t.mx)}</span>${t.pct == null ? '' : `<span class="pct ${pctClass(t.pct)}">${fmtN(t.pct)}%</span>`}`;
+      const extra = t.graded ? `<span class="tot">${fmtN(t.sum)}/${fmtN(t.mx)}</span>${t.pct == null ? '' : `<span class="pct ${pctClass(t.pct)}">${fmtN(t.pct)}%</span>`}` : '<span class="tot">لم يُرصد بعد</span>';
       return `<tr><th class="nm">${nameCell(s, i, nc, extra)}</th>${acts.map(a => {
         const g = a.grades[s.id]; let cls = 'none', txt = '—';
         if (g?.s) { cls = 'st-' + g.s; txt = GS[g.s].s; }
@@ -476,7 +487,7 @@ function vRisk() {
   return top({ title: 'طلاب يحتاجون متابعة', back: true }) + `<div class="page">
     <div class="card row"><div class="grow small">المعايير: غياب <b>${r.abs ?? 3}</b> أيام فأكثر، أو نسبة الدرجات المرصودة أقل من <b>${r.pct ?? 50}%</b></div><button class="btn sm sec" data-a="risk-edit">تعديل</button></div>
     ${groups.length ? groups.map(g => `<div class="sec-title"><span>${h(g.c.name)}</span><span class="pill">${g.list.length}</span></div>
-      <div class="card tight list">${g.list.map(x => `<div class="item click" data-a="st-open" data-cid="${g.c.id}" data-sid="${x.s.id}">${avatar(x.s)}<div class="grow"><div class="name ellipsis">${h(x.s.name)}</div>
+      <div class="card tight list">${g.list.map(x => `<div class="item click" data-a="st-open" data-cid="${g.c.id}" data-sid="${x.s.id}">${avatar(x.s)}<div class="grow"><div class="name wrapname">${h(x.s.name)}</div>
       <div class="row wrap" style="gap:4px">${x.why.map(w => `<span class="pill ${w.c}">${h(w.t)}</span>`).join('')}</div></div>
       ${x.s.phone ? `<button class="mini-btn wa" data-a="risk-wa" data-cid="${g.c.id}" data-sid="${x.s.id}">${icon('wa', 18)}</button>` : ''}</div>`).join('')}</div>`).join('')
       : empty('🌟', 'لا يوجد طلاب ضمن معايير المتابعة حالياً.')}</div>`;
@@ -492,7 +503,7 @@ function vBdays() {
   `<div class="page">${withB.length ? `<div class="card tight list">${withB.map(x => {
     const m = parseYmd(x.nb.date).getMonth(); const hdr = m !== lastM ? `<div class="item" style="background:var(--bg);font-weight:700;padding:6px 12px">${MONTHS[m]}</div>` : ''; lastM = m;
     const soon = x.nb.days <= (S().bdayDays ?? 3);
-    return hdr + `<div class="item click" data-a="st-open" data-cid="${x.c.id}" data-sid="${x.s.id}">${avatar(x.s)}<div class="grow"><div class="name ellipsis">${h(x.s.name)}</div><div class="tiny muted">${h(x.c.name)} · ${fmtD(x.s.birth)} · يكمل ${x.nb.age} سنة</div></div>
+    return hdr + `<div class="item click" data-a="st-open" data-cid="${x.c.id}" data-sid="${x.s.id}">${avatar(x.s)}<div class="grow"><div class="name wrapname">${h(x.s.name)}</div><div class="tiny muted">${h(x.c.name)} · ${fmtD(x.s.birth)} · يكمل ${x.nb.age} سنة</div></div>
       <span class="pill" ${soon ? 'style="background:#fce7f3;color:#be185d"' : ''}>${daysText(x.nb.days)}</span></div>`;
   }).join('')}</div>` : empty('🎂', 'لم تُسجَّل تواريخ ميلاد بعد. أضفها عند الاستيراد أو من ملف الطالب.')}
   ${without.length ? `<p class="muted small center">${without.length} طالب بدون تاريخ ميلاد</p>` : ''}</div>`;
@@ -894,16 +905,39 @@ function attXlsx(c) {
 // ---------- الأنشطة والدرجات ----------
 async function activityForm(cid, aid) {
   const a = aid ? getAct(aid) : null;
-  const r = await formBox({ title: a ? 'تعديل النشاط' : 'نشاط / اختبار جديد', fields: [
+  const others = a ? [] : classesNow().filter(c => c.id !== cid);
+  const fields = [
     { k: 'name', label: 'اسم النشاط أو الاختبار', value: a?.name, placeholder: 'مثال: اختبار قصير 1', required: true },
     { k: 'max', label: 'الدرجة العظمى', value: a?.max ?? 10, inputmode: 'decimal', required: true },
-    { k: 'date', label: 'التاريخ', type: 'date', value: a?.date || today() }] });
+    { k: 'date', label: 'التاريخ', type: 'date', value: a?.date || today() }];
+  const extra = others.length ? `<div class="field"><label>إضافة النشاط نفسه إلى صفوف أخرى (اختياري)</label>
+    <div class="card" style="padding:4px 12px;margin:0;background:var(--card2);box-shadow:none">${others.map(c => `<label class="check"><input type="checkbox" class="cp-cls" value="${c.id}"> ${h(c.name)} <span class="muted small">(${c.students.length} طالب)</span></label>`).join('')}
+    <button type="button" class="btn sm ghost" onclick="this.parentNode.querySelectorAll('.cp-cls').forEach(i=>i.checked=true)">تحديد كل الصفوف</button></div></div>` : '';
+  let picked = [];
+  const capture = () => { picked = $$('.cp-cls:checked').map(i => i.value); };
+  document.addEventListener('click', capture, true);
+  const r = await formBox({ title: a ? 'تعديل النشاط' : 'نشاط / اختبار جديد', fields, extra });
+  document.removeEventListener('click', capture, true);
   if (!r) return;
   const max = num(r.max); if (max == null || max <= 0) { toast('الدرجة العظمى غير صحيحة', { err: true }); return; }
   if (a) { store.patch('activities', aid, { name: r.name, max, date: r.date || '' }); return; }
   const id = rid(); const order = Math.max(0, ...actsOf(cid).map(x => x.order ?? 0)) + 1;
   store.put('activities', id, { classId: cid, name: r.name, max, date: r.date || '', order, created: Date.now(), grades: {} });
+  copyActTo({ name: r.name, max, date: r.date || '' }, picked);
   nav({ name: 'act', cid, aid: id });
+}
+function copyActTo(a, classIds) {
+  if (!classIds.length) return;
+  const ops = classIds.map((c, i) => ({ c: 'activities', id: rid(), data: { classId: c, name: a.name, max: a.max, date: a.date || '', order: Math.max(0, ...actsOf(c).map(x => x.order ?? 0)) + 1, created: Date.now() + i, grades: {} } }));
+  store.putMany(ops);
+  toast(`أُضيف النشاط أيضاً إلى: ${classIds.map(id => getClass(id)?.name).join('، ')}`, { ms: 3500 });
+}
+async function copyActDialog(aid) {
+  const a = getAct(aid); const others = classesNow().filter(c => c.id !== a.classId);
+  if (!others.length) { toast('لا توجد صفوف أخرى في هذا الفصل الدراسي', { err: true }); return; }
+  const r = await formBox({ title: `نسخ «${a.name}» إلى صفوف أخرى`, submit: 'نسخ', fields: others.map(c => ({ k: 'c' + c.id, label: `${c.name} (${c.students.length} طالب)`, type: 'check', value: false })) });
+  if (!r) return;
+  copyActTo(a, others.filter(c => r['c' + c.id]).map(c => c.id));
 }
 function moveAct(aid, dir) {
   const a = getAct(aid); const list = actsOf(a.classId); const i = list.findIndex(x => x.id === aid); const j = i + dir;
@@ -1054,7 +1088,7 @@ function openPicker(cid) {
       <label class="check"><input type="checkbox" id="pk-ex" ${excl ? 'checked' : ''}> استبعاد الغائبين اليوم</label>
       <div class="row" style="justify-content:space-between"><b class="small">العدّاد (يُختار الأقل حظاً أولاً)</b><span>
         <button class="btn sm ghost" id="pk-undo" ${c.pickLast ? '' : 'disabled'}>تراجع</button><button class="btn sm ghost" id="pk-reset" style="color:var(--a)">تصفير العداد</button></span></div>
-      <div class="chips" style="margin-top:6px">${list.map(x => `<span class="pill ${counts[x.id] ? 'p' : ''}">${h(x.name.split(' ').slice(0, 2).join(' '))} · ${counts[x.id] || 0}</span>`).join('')}</div>`;
+      <div class="chips" style="margin-top:6px">${list.map(x => `<span class="pill ${counts[x.id] ? 'p' : ''}">${h(x.name)} · ${counts[x.id] || 0}</span>`).join('')}</div>`;
     el.querySelector('#pk-ex').onchange = e => { excl = e.target.checked; draw(el); };
     el.querySelector('#pk-go').onclick = () => go(el);
     el.querySelector('#pk-undo').onclick = () => {
@@ -1331,6 +1365,7 @@ const A = {
   },
   'act-menu': () => { const aid = view.aid; menu(getAct(aid)?.name || '', [
     { ic: '✏️', t: 'تعديل الاسم والدرجة العظمى والتاريخ', fn: () => activityForm(view.cid, aid) },
+    { ic: '📑', t: 'نسخ هذا النشاط إلى صفوف أخرى', fn: () => copyActDialog(aid) },
     { ic: '➡️', t: 'نقل قبل (يميناً في الجدول)', fn: () => moveAct(aid, -1) },
     { ic: '⬅️', t: 'نقل بعد (يساراً في الجدول)', fn: () => moveAct(aid, 1) },
     { ic: '🗑️', t: 'حذف النشاط', danger: true, fn: () => deleteAct(aid) }]); },
@@ -1440,7 +1475,7 @@ store.onChange = () => {
 };
 async function boot() {
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
-  hreplace({ v: view });
+  hreplace({ root: true }); hpush({ v: view });
   render();
   if (store.hasCloud()) {
     try {

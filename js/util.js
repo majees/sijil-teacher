@@ -89,6 +89,7 @@ export function openModal({ title, body, foot = '', cls = '', onClose, onMount }
     <div class="modal-head"><h3>${h(title)}</h3><button class="icon-btn" data-close aria-label="إغلاق">✕</button></div>
     <div class="modal-body">${body}</div>${foot ? `<div class="modal-foot">${foot}</div>` : ''}</div>`;
   document.body.appendChild(el);
+  document.getElementById('toast')?.classList.remove('show');
   requestAnimationFrame(() => el.classList.add('show'));
   const m = { el, onClose };
   modals.push(m);
