@@ -102,6 +102,9 @@ export const store = {
     this.username = (user.email || '').split('@')[0];
     this.state = Object.fromEntries(COLLS.map(c => [c, {}]));
     const loaded = new Set();
+    this.lastError = null;
+    // لا ننتظر أكثر من 4 ثوانٍ: يظهر التطبيق بما وصل، والباقي يصل لاحقاً
+    setTimeout(() => { if (!this.ready) { this.ready = true; this.emit(); } }, 4000);
     for (const c of COLLS) {
       const un = fsM.onSnapshot(
         fsM.collection(db, 'users', user.uid, c),
@@ -118,7 +121,12 @@ export const store = {
           if (!this.ready && loaded.size === COLLS.length) this.ready = true;
           this.emit();
         },
-        err => { console.error('snapshot', c, err); window.dispatchEvent(new CustomEvent('store-error', { detail: err })); }
+        err => {
+          console.error('snapshot', c, err);
+          this.lastError = err; loaded.add(c);
+          if (!this.ready && loaded.size === COLLS.length) this.ready = true;
+          this.emit();
+        }
       );
       this._unsubs.push(un);
     }
