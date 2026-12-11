@@ -23,8 +23,8 @@ function defaultSettings() {
     bdayDays: 3, bdayNotify: false,
     risk: { abs: 3, pct: 50 },
     notes: {
-      pos: ['مشاركة متميزة', 'أنجز الواجب', 'تعاون مع زملائه', 'سلوك ممتاز', 'تحسّن ملحوظ', 'إجابة رائعة'],
-      imp: ['لم يُحضر الكتاب', 'لم ينجز الواجب', 'كثير الحديث', 'يحتاج إلى تركيز', 'تأخر عن الحصة', 'لم يُحضر الأدوات']
+      pos: [{ t: 'مشاركة متميزة', p: 2 }, { t: 'أنجز الواجب', p: 1 }, { t: 'تعاون مع زملائه', p: 1 }, { t: 'سلوك ممتاز', p: 2 }, { t: 'تحسّن ملحوظ', p: 1 }, { t: 'إجابة رائعة', p: 1 }],
+      imp: [{ t: 'لم يُحضر الكتاب', p: 1 }, { t: 'لم ينجز الواجب', p: 1 }, { t: 'كثير الحديث', p: 1 }, { t: 'يحتاج إلى تركيز', p: 1 }, { t: 'تأخر عن الحصة', p: 1 }, { t: 'لم يُحضر الأدوات', p: 1 }]
     },
     wa: {
       cc: '968',
@@ -62,6 +62,12 @@ const photoOf = sid => store.state.photos[sid]?.d || '';
 const notesOf = (cid, sid) => Object.entries(store.state.notes).map(([id, n]) => ({ id, ...n }))
   .filter(n => n.classId === cid && (!sid || n.sid === sid)).sort((a, b) => (b.ts || 0) - (a.ts || 0));
 
+// ---- نقاط الملاحظات ----
+// القوالب القديمة كانت نصوصاً فقط: تُعامل بنقطة واحدة
+const tplItems = type => (S().notes?.[type] || []).map(x => typeof x === 'string' ? { t: x, p: 1 } : { t: x.t, p: Math.abs(Number(x.p) || 0) });
+const signedPts = n => (n.type === 'pos' ? 1 : -1) * (n.pts != null ? Math.abs(Number(n.pts)) : 1);
+const fmtSigned = v => (v > 0 ? '+' : v < 0 ? '−' : '') + fmtN(Math.abs(v));
+const ptsChip = (v, pill = false) => `<span class="pts ${v > 0 ? 'pos' : v < 0 ? 'imp' : 'zero'}${pill ? ' pill' : ''}">⭐ ${fmtSigned(v) || '0'}</span>`;
 // ---- الحضور ----
 const attKey = (cid, date) => `${cid}_${date.slice(0, 7)}`;
 const attOn = (cid, date) => store.state.attendance[attKey(cid, date)]?.days?.[date.slice(8)] || null;
@@ -304,13 +310,13 @@ const ATT_CYCLE = ['P', 'A', 'L', 'E'];
 const pctClass = p => p == null ? '' : p >= 85 ? 'q4' : p >= 70 ? 'q3' : p >= 50 ? 'q2' : 'q1';
 function noteCounts(cid) {
   const nc = {};
-  for (const n of notesOf(cid)) { const x = nc[n.sid] || (nc[n.sid] = { pos: 0, imp: 0 }); x[n.type]++; }
+  for (const n of notesOf(cid)) { const x = nc[n.sid] || (nc[n.sid] = { pos: 0, imp: 0, pts: 0 }); x[n.type]++; x.pts += signedPts(n); }
   return nc;
 }
 // خلية الاسم الثابتة في الجدول: الصورة (تفتح الكاميرا) + الاسم + المؤشرات
 function nameCell(s, i, nc, extra = '') {
   const n = nc[s.id];
-  const hands = (n?.imp ? `<span class="hand imp">✋${n.imp > 1 ? n.imp : ''}</span>` : '') + (n?.pos ? `<span class="hand pos">👍${n.pos > 1 ? n.pos : ''}</span>` : '');
+  const hands = n ? ptsChip(n.pts) : '';
   return `<div class="nc"><button class="avb" data-a="cam" data-sid="${s.id}" aria-label="تصوير ${h(s.name)}">${avatar(s)}${photoOf(s.id) ? '' : '<span class="camdot">📷</span>'}</button>
     <div class="nmt" data-a="st-open" data-sid="${s.id}"><div class="sn">${i + 1}. ${h(s.name)}</div><div class="sm">${hands}${extra}</div></div></div>`;
 }
@@ -399,7 +405,7 @@ function tabStudents(c) {
   if (!c.students.length) return `<div class="pad">${tb}${noStudents()}</div>`;
   return `<div class="pad" data-keep="st-${c.id}">${tb}<div class="card tight list">${c.students.map((s, i) => {
     const n = nc[s.id]; const bd = bdays.get(s.id);
-    const meta = [bd ? `<span class="pill bd">🎂 ${daysText(bd.days)}</span>` : '', n?.pos ? `<span class="pill pos">👍 ${n.pos}</span>` : '', n?.imp ? `<span class="pill imp">✋ ${n.imp}</span>` : ''].join('');
+    const meta = [bd ? `<span class="pill bd">🎂 ${daysText(bd.days)}</span>` : '', n ? ptsChip(n.pts, true) : '', n?.pos ? `<span class="pill pos">👍 ${n.pos}</span>` : '', n?.imp ? `<span class="pill imp">✋ ${n.imp}</span>` : ''].join('');
     return `<div class="item"><span class="idx">${i + 1}</span>
       <button class="avb" data-a="cam" data-sid="${s.id}" aria-label="تصوير">${avatar(s)}${photoOf(s.id) ? '' : '<span class="camdot">📷</span>'}</button>
       <div class="grow" ${edit ? '' : `data-a="st-open" data-sid="${s.id}" style="cursor:pointer"`}><div class="name wrapname">${h(s.name)}</div>${meta ? `<div class="row wrap" style="gap:4px;margin-top:2px">${meta}</div>` : ''}</div>
@@ -444,7 +450,8 @@ function vStudent() {
   const c = getClass(view.cid); const s = studentOf(c, view.sid);
   if (!c || !s) { view = { name: 'home', id: view.cid, tab: 'students' }; return vHome(); }
   const acts = actsOf(c.id); const tot = totalOf(acts, s.id); const att = attStats(c.id).get(s.id);
-  const nb = nextBday(s.birth); const notes = notesOf(c.id, s.id); const T = S().notes || { pos: [], imp: [] };
+  const nb = nextBday(s.birth); const notes = notesOf(c.id, s.id); const T = { pos: tplItems('pos'), imp: tplItems('imp') };
+  const myPts = notes.reduce((n, x) => n + signedPts(x), 0);
   return top({ title: s.name, sub: c.name, back: true, right: `<button class="icon-btn" data-a="st-edit" data-sid="${s.id}" aria-label="تعديل">${icon('edit')}</button>` }) +
   `<div class="page">
     <div class="card"><div class="profile-head">
@@ -462,13 +469,16 @@ function vStudent() {
       <div class="stat"><b>${fmtN(tot.sum)}<small class="muted">/${fmtN(tot.mx)}</small></b><span>المجموع</span></div><div class="stat"><b>${tot.pct == null ? '—' : fmtN(tot.pct) + '%'}</b><span>النسبة</span></div></div>
       <button class="btn sec block" style="margin-top:10px" data-a="st-report">📄 تقرير الطالب PDF</button></div>
 
-    <div class="sec-title"><span>ملاحظة سريعة</span><button class="btn sm ghost" data-a="go" data-v="settings" data-sec="notes">تخصيص</button></div>
-    <div class="card"><div class="small muted" style="margin-bottom:6px">إيجابية</div><div class="chips">${(T.pos || []).map((t, i) => `<button class="chip pos" data-a="note-add" data-type="pos" data-i="${i}">👍 ${h(t)}</button>`).join('')}</div>
-      <div class="small muted" style="margin:10px 0 6px">تحتاج تحسين</div><div class="chips">${(T.imp || []).map((t, i) => `<button class="chip imp" data-a="note-add" data-type="imp" data-i="${i}">✋ ${h(t)}</button>`).join('')}</div>
+    <div class="card row" style="justify-content:space-between"><div><b>نقاط السلوك</b><div class="muted small">👍 ${notes.filter(n => n.type === 'pos').length} إيجابية · ✋ ${notes.filter(n => n.type === 'imp').length} تحتاج تحسين</div></div><span class="pts big ${myPts > 0 ? 'pos' : myPts < 0 ? 'imp' : 'zero'}">⭐ ${fmtSigned(myPts) || '0'}</span></div>
+    <div class="sec-title"><span>ملاحظة سريعة</span><button class="btn sm ghost" data-a="go" data-v="settings" data-sec="notes">تخصيص الملاحظات والنقاط</button></div>
+    <div class="card"><div class="small muted" style="margin-bottom:6px">إيجابية</div><div class="chips">${T.pos.map((t, i) => `<button class="chip pos" data-a="note-add" data-type="pos" data-i="${i}">👍 ${h(t.t)} <b>+${fmtN(t.p)}</b></button>`).join('')}</div>
+      <div class="small muted" style="margin:10px 0 6px">تحتاج تحسين</div><div class="chips">${T.imp.map((t, i) => `<button class="chip imp" data-a="note-add" data-type="imp" data-i="${i}">✋ ${h(t.t)} <b>−${fmtN(t.p)}</b></button>`).join('')}</div>
+      <div class="row" style="margin-top:12px;background:var(--card2);border-radius:12px;padding:8px 10px"><div class="grow small"><b>عدد النقاط</b><div class="muted tiny">اتركه فارغاً لاستخدام نقاط الملاحظة</div></div>
+        <input class="inp" id="pf-ov" inputmode="decimal" placeholder="تلقائي" style="width:86px;text-align:center;min-height:38px;padding:4px"></div>
       <div class="chips" style="margin-top:10px"><button class="chip add" data-a="note-custom">✏️ ملاحظة مخصصة</button></div></div>
 
     ${notes.length ? `<div class="sec-title"><span>سجل الملاحظات (${notes.length})</span></div><div class="card">${notes.map(n => `<div class="note"><span class="dot ${n.type}"></span>
-      <div class="grow"><div>${h(n.text)}</div><div class="tiny muted">${dayName(n.date)} ${fmtD(n.date)}</div></div>
+      <div class="grow"><div>${h(n.text)} <span class="pts ${n.type}">${fmtSigned(signedPts(n))}</span></div><div class="tiny muted">${dayName(n.date)} ${fmtD(n.date)}</div></div>
       ${s.phone ? `<button class="mini-btn wa" data-a="note-wa" data-nid="${n.id}" aria-label="إرسال لولي الأمر">${icon('wa', 16)}</button>` : ''}
       <button class="mini-btn" data-a="note-del" data-nid="${n.id}" aria-label="حذف">${icon('trash', 16)}</button></div>`).join('')}</div>` : ''}
 
@@ -514,7 +524,7 @@ function vSettings() {
   const s = S(); const t = s.teacher || {}; const T = s.notes || { pos: [], imp: [] }; const wa = s.wa || {};
   const fld = (label, k, val, opt = {}) => `<div class="field"><label>${label}</label><input class="inp" data-ch="set" data-k="${k}" ${opt.num ? 'inputmode="numeric" data-num="1"' : ''} ${opt.dir ? `dir="${opt.dir}"` : ''} value="${h(val ?? '')}" placeholder="${h(opt.ph || '')}"></div>`;
   const area = (label, k, val) => `<div class="field"><label>${label}</label><textarea class="inp" style="min-height:96px" data-ch="set" data-k="${k}">${h(val || '')}</textarea></div>`;
-  const tplList = type => `<div class="card tight list">${(T[type] || []).map((x, i) => `<div class="item"><span>${type === 'pos' ? '👍' : '✋'}</span><div class="grow">${h(x)}</div>
+  const tplList = type => `<div class="card tight list">${tplItems(type).map((x, i) => `<div class="item"><span>${type === 'pos' ? '👍' : '✋'}</span><div class="grow">${h(x.t)}</div><span class="pts ${type}">${type === 'pos' ? '+' : '−'}${fmtN(x.p)}</span>
     <button class="mini-btn" data-a="tpl-edit" data-type="${type}" data-i="${i}" aria-label="تعديل">${icon('edit', 16)}</button><button class="mini-btn" data-a="tpl-del" data-type="${type}" data-i="${i}" aria-label="حذف">${icon('trash', 16)}</button></div>`).join('')}
     <button class="item click" style="width:100%;color:var(--pr-d);font-weight:700" data-a="tpl-add" data-type="${type}">${icon('plus', 18)} إضافة ملاحظة ${type === 'pos' ? 'إيجابية' : 'تحتاج تحسين'}</button></div>`;
   const anyClass = (y, tid) => Object.values(store.state.classes).some(c => c.y === y && (!tid || c.t === tid));
@@ -538,7 +548,8 @@ function vSettings() {
   <div class="sec-title">معايير الطلاب الذين يحتاجون متابعة</div><div class="card">${fld('عدد أيام الغياب (فأكثر)', 'risk.abs', s.risk?.abs ?? 3, { num: 1 })}${fld('نسبة الدرجات الأدنى (%)', 'risk.pct', s.risk?.pct ?? 50, { num: 1 })}
     <div class="muted small">ضع 0 لإيقاف أي معيار. النسبة تُحسب من الأنشطة المرصودة فقط.</div></div>
 
-  <div class="sec-title" id="sec-notes">الملاحظات السريعة</div>
+  <div class="sec-title" id="sec-notes">الملاحظات السريعة ونقاطها</div>
+  <p class="small muted" style="margin:-4px 4px 8px">نقاط الملاحظة الإيجابية تُضاف إلى رصيد الطالب، ونقاط الملاحظة التي تحتاج تحسين تُخصم منه. تغيير النقاط هنا لا يغيّر الملاحظات المسجلة سابقاً.</p>
   <div class="small muted" style="margin:0 4px 6px">إيجابية</div>${tplList('pos')}
   <div class="small muted" style="margin:10px 4px 6px">تحتاج تحسين</div>${tplList('imp')}
 
@@ -555,6 +566,10 @@ function vSettings() {
   <div class="sec-title">النسخ الاحتياطي</div><div class="card">
     <p class="small muted" style="margin-top:0">نسخة كاملة من كل البيانات (الصفوف، الطلاب، الحضور، الدرجات، الملاحظات، الصور والإعدادات) في ملف واحد.</p>
     <div class="row"><button class="btn grow" data-a="backup-export">${icon('download', 18)} حفظ نسخة</button><button class="btn sec grow" data-a="backup-import">${icon('up', 18)} استيراد نسخة</button></div></div>
+
+  <div class="sec-title" style="color:var(--a)">البدء من جديد</div><div class="card" style="border:1.5px solid var(--a)">
+    <p class="small" style="margin-top:0">عند الانتقال إلى مدرسة أخرى: يحذف <b>جميع</b> الصفوف والطلاب والحضور والدرجات والملاحظات والصور والإعدادات، ويبقى حسابك كما هو. <b>لا يمكن التراجع</b> إلا من نسخة احتياطية.</p>
+    <div class="row"><button class="btn sec grow" data-a="backup-export">${icon('download', 18)} حفظ نسخة أولاً</button><button class="btn danger grow" data-a="wipe-all">${icon('trash', 18)} حذف جميع البيانات</button></div></div>
 
   <div class="sec-title">الحساب والتطبيق</div><div class="card">
     <div class="row"><div class="grow"><b>${store.mode === 'demo' ? 'الوضع التجريبي' : h(store.username)}</b><div class="small">${syncBadge()}</div></div>
@@ -850,24 +865,28 @@ function openImport(cid) {
 }
 
 // ---------- الملاحظات ----------
-function addNote(cid, sid, type, text) {
-  const id = rid();
-  store.put('notes', id, { classId: cid, sid, type, text, date: today(), ts: Date.now() });
-  toast(`${type === 'pos' ? '👍' : '✋'} ${text}`, { action: 'تراجع', onAction: () => store.remove('notes', id) });
+function addNote(cid, sid, type, text, pts = 1) {
+  const id = rid(); pts = Math.abs(Number(pts) || 0);
+  store.put('notes', id, { classId: cid, sid, type, text, pts, date: today(), ts: Date.now() });
+  toast(`${type === 'pos' ? '👍' : '✋'} ${text} (${type === 'pos' ? '+' : '−'}${fmtN(pts)})`, { action: 'تراجع', onAction: () => store.remove('notes', id) });
   return id;
 }
 function quickNote(cid, sid, type) {
-  const c = getClass(cid); const s = studentOf(c, sid); const T = S().notes || {};
+  const c = getClass(cid); const s = studentOf(c, sid); const T = { pos: tplItems('pos'), imp: tplItems('imp') };
   const other = type === 'pos' ? 'imp' : 'pos';
-  const chips = (tp) => (T[tp] || []).map((t, i) => `<button class="chip ${tp}" data-tp="${tp}" data-i="${i}">${tp === 'pos' ? '👍' : '✋'} ${h(t)}</button>`).join('');
+  const chips = (tp) => T[tp].map((t, i) => `<button class="chip ${tp}" data-tp="${tp}" data-i="${i}">${tp === 'pos' ? '👍' : '✋'} ${h(t.t)} <b>${tp === 'pos' ? '+' : '−'}${fmtN(t.p)}</b></button>`).join('');
   openModal({
     title: s.name,
-    body: `<div class="small muted" style="margin-bottom:6px">${type === 'pos' ? 'ملاحظة إيجابية' : 'ملاحظة تحتاج تحسين'}</div><div class="chips">${chips(type)}</div>
+    body: `<div class="row" style="background:var(--card2);border-radius:12px;padding:8px 10px;margin-bottom:12px"><div class="grow small"><b>عدد النقاط</b><div class="muted tiny">اتركه فارغاً لاستخدام نقاط الملاحظة</div></div>
+      <button class="mini-btn" data-step="-1" aria-label="أقل">−</button><input class="inp" id="qn-ov" inputmode="decimal" placeholder="تلقائي" style="width:76px;text-align:center;min-height:38px;padding:4px"><button class="mini-btn" data-step="1" aria-label="أكثر">+</button></div>
+      <div class="small muted" style="margin-bottom:6px">${type === 'pos' ? 'ملاحظة إيجابية' : 'ملاحظة تحتاج تحسين'}</div><div class="chips">${chips(type)}</div>
       <div class="small muted" style="margin:14px 0 6px">${other === 'pos' ? 'إيجابية' : 'تحتاج تحسين'}</div><div class="chips">${chips(other)}</div>
       <div class="field" style="margin-top:14px"><label>ملاحظة مخصصة</label><div class="row"><input class="inp grow" id="qn-txt" placeholder="اكتب ملاحظة…"><button class="btn sm" id="qn-add">إضافة</button></div></div>`,
     onMount: el => {
-      el.querySelectorAll('[data-tp]').forEach(b => b.onclick = () => { const tp = b.dataset.tp; const txt = T[tp][+b.dataset.i]; closeModalThen(() => addNote(cid, sid, tp, txt)); });
-      el.querySelector('#qn-add').onclick = () => { const v = el.querySelector('#qn-txt').value.trim(); if (!v) return; closeModalThen(() => addNote(cid, sid, type, v)); };
+      el.querySelectorAll('[data-tp]').forEach(b => b.onclick = () => { const tp = b.dataset.tp; const it = T[tp][+b.dataset.i]; const ov = num(el.querySelector('#qn-ov').value); closeModalThen(() => addNote(cid, sid, tp, it.t, ov ?? it.p)); });
+      const ov = el.querySelector('#qn-ov');
+      el.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { const v = Math.max(0, (num(ov.value) ?? 0) + Number(b.dataset.step)); ov.value = v || ''; });
+      el.querySelector('#qn-add').onclick = () => { const v = el.querySelector('#qn-txt').value.trim(); if (!v) return; const pv = num(el.querySelector('#qn-ov').value) ?? 1; closeModalThen(() => addNote(cid, sid, type, v, pv)); };
     }
   });
 }
@@ -1067,8 +1086,9 @@ function studentPdf(cid, sid) {
     ${acts.length ? `<h4>الدرجات</h4><table><thead><tr><th>النشاط / الاختبار</th><th>التاريخ</th><th>الدرجة العظمى</th><th>درجة الطالب</th></tr></thead><tbody>
       ${acts.map(x => { const v = cellView(x.grades[sid]); return `<tr><td class="n">${h(x.name)}</td><td>${x.date ? fmtD(x.date) : ''}</td><td>${fmtN(Number(x.max))}</td><td class="${{ 'g-a': 'ga', 'g-l': 'gl', 'g-e': 'ge' }[v.c] || ''}">${h(v.t) || '—'}</td></tr>`; }).join('')}
       <tr class="tot"><td class="n">المجموع</td><td></td><td>${fmtN(tot.mx)}</td><td>${fmtN(tot.sum)}${tot.pct == null ? '' : ` — ${fmtN(tot.pct)}%`}</td></tr></tbody></table>` : ''}
-    ${notes.length ? `<h4>الملاحظات</h4><table><thead><tr><th>التاريخ</th><th>النوع</th><th>الملاحظة</th></tr></thead><tbody>
-      ${notes.map(n => `<tr><td>${fmtD(n.date)}</td><td>${n.type === 'pos' ? 'إيجابية' : 'تحتاج تحسين'}</td><td class="n" style="white-space:normal">${h(n.text)}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${notes.length ? `<h4>الملاحظات والنقاط</h4><table><thead><tr><th>التاريخ</th><th>النوع</th><th>الملاحظة</th><th>النقاط</th></tr></thead><tbody>
+      ${notes.map(n => `<tr><td>${fmtD(n.date)}</td><td>${n.type === 'pos' ? 'إيجابية' : 'تحتاج تحسين'}</td><td class="n" style="white-space:normal">${h(n.text)}</td><td class="${n.type === 'pos' ? '' : 'ga'}" dir="ltr">${fmtSigned(signedPts(n))}</td></tr>`).join('')}
+      <tr class="tot"><td colspan="3" class="n">مجموع النقاط</td><td dir="ltr">${fmtSigned(notes.reduce((x, n) => x + signedPts(n), 0))}</td></tr></tbody></table>` : ''}
     <div class="sign"><div>توقيع المعلم: ....................</div><div>توقيع ولي الأمر: ....................</div></div>`;
   return makePdf(body, safeName(`تقرير ${s.name}`) + '.pdf');
 }
@@ -1176,9 +1196,13 @@ function openTermPicker() {
 // ---------- قوالب الملاحظات ----------
 async function tplEdit(type, i) {
   const T = JSON.parse(JSON.stringify(S().notes || { pos: [], imp: [] })); T[type] = T[type] || [];
-  const r = await formBox({ title: i == null ? 'ملاحظة جديدة' : 'تعديل الملاحظة', fields: [{ k: 't', label: type === 'pos' ? 'ملاحظة إيجابية' : 'ملاحظة تحتاج تحسين', value: i == null ? '' : T[type][i], required: true }] });
-  if (!r) return; if (i == null) T[type].push(r.t); else T[type][i] = r.t;
-  setS({ notes: { [type]: T[type] } });
+  const items = tplItems(type); const cur = i == null ? { t: '', p: 1 } : items[i];
+  const r = await formBox({ title: i == null ? 'ملاحظة جديدة' : 'تعديل الملاحظة', fields: [
+    { k: 't', label: type === 'pos' ? 'ملاحظة إيجابية' : 'ملاحظة تحتاج تحسين', value: cur.t, required: true },
+    { k: 'p', label: type === 'pos' ? 'النقاط التي تُضاف للطالب' : 'النقاط التي تُخصم من الطالب', value: fmtN(cur.p), inputmode: 'decimal', required: true }] });
+  if (!r) return; const pv = Math.abs(num(r.p) ?? 1);
+  if (i == null) items.push({ t: r.t, p: pv }); else items[i] = { t: r.t, p: pv };
+  setS({ notes: { [type]: items } });
 }
 
 // ---------- الأمان ----------
@@ -1258,6 +1282,22 @@ async function backupImport() {
   settingsChecked = true; unlocked = true; SS.set('sj_unlock', '1');
   await withBusy('جارٍ استيراد البيانات', () => store.replaceAll(obj.data));
   nav({ name: 'home' }, true); toast('تم استيراد النسخة بنجاح');
+}
+
+// ---------- حذف جميع البيانات ----------
+async function wipeAll() {
+  const st = store.state;
+  const counts = `${Object.keys(st.classes).length} صف، ${Object.values(st.classes).reduce((n, c) => n + (c.students || []).length, 0)} طالب، ${Object.keys(st.activities).length} نشاط`;
+  const r = await formBox({ title: 'حذف جميع البيانات', submit: 'حذف نهائي', danger: true, fields: [
+    { k: 'w', label: 'للتأكيد اكتب كلمة: حذف', required: true, placeholder: 'حذف' }],
+    extra: `<p class="small" style="color:var(--a);margin:0">سيتم حذف: ${counts}، مع الحضور والملاحظات والصور والإعدادات من كل أجهزتك. لا يمكن التراجع.</p>` });
+  if (!r) return;
+  if (r.w.replace(/\s/g, '') !== 'حذف') { toast('لم يتم الحذف: الكلمة غير مطابقة', { err: true }); return; }
+  await withBusy('جارٍ حذف البيانات', () => store.replaceAll({}));
+  try { Object.keys(localStorage).filter(k => k.startsWith('sj_last_') || k.startsWith('sj_bday_')).forEach(k => localStorage.removeItem(k)); } catch (e) { }
+  settingsChecked = false; unlocked = true; SS.set('sj_unlock', '1');
+  view = { name: 'home' }; hreplace({ v: view }); render();
+  toast('تم حذف جميع البيانات — يمكنك البدء من جديد', { ms: 3500 });
 }
 
 // ---------- التثبيت ----------
@@ -1383,10 +1423,11 @@ const A = {
     menu('صورة الطالب', items);
   },
   'wa-free': () => { const s = studentOf(getClass(view.cid), view.sid); waOpen(s.phone, `السلام عليكم ورحمة الله، ولي أمر الطالب ${s.name} المحترم، `); },
-  'note-add': el => { const t = (S().notes || {})[el.dataset.type]?.[+el.dataset.i]; if (t) addNote(view.cid, view.sid, el.dataset.type, t); },
+  'note-add': el => { const t = tplItems(el.dataset.type)[+el.dataset.i]; const ovEl = $('#pf-ov'); const ov = num(ovEl?.value);
+    if (t) { addNote(view.cid, view.sid, el.dataset.type, t.t, ov ?? t.p); if (ovEl) ovEl.value = ''; } },
   'note-custom': async () => {
-    const r = await formBox({ title: 'ملاحظة مخصصة', fields: [{ k: 'type', label: 'النوع', type: 'select', value: 'pos', options: [{ v: 'pos', l: '👍 إيجابية' }, { v: 'imp', l: '✋ تحتاج تحسين' }], autofocus: false }, { k: 'text', label: 'الملاحظة', type: 'textarea', required: true }] });
-    if (r) addNote(view.cid, view.sid, r.type, r.text);
+    const r = await formBox({ title: 'ملاحظة مخصصة', fields: [{ k: 'type', label: 'النوع', type: 'select', value: 'pos', options: [{ v: 'pos', l: '👍 إيجابية' }, { v: 'imp', l: '✋ تحتاج تحسين' }], autofocus: false }, { k: 'text', label: 'الملاحظة', type: 'textarea', required: true }, { k: 'p', label: 'النقاط', value: '1', inputmode: 'decimal' }] });
+    if (r) addNote(view.cid, view.sid, r.type, r.text, num(r.p) ?? 1);
   },
   'note-del': el => { const id = el.dataset.nid; const n = store.state.notes[id]; if (!n) return; store.remove('notes', id);
     toast('تم حذف الملاحظة', { action: 'تراجع', onAction: () => store.put('notes', id, n) }); },
@@ -1404,9 +1445,10 @@ const A = {
   'term-add': el => termAdd(el.dataset.y), 'term-rename': el => termRename(el.dataset.y, el.dataset.t), 'term-del': el => termDel(el.dataset.y, el.dataset.t),
   'term-cur': el => { setS({ cur: { y: el.dataset.y, t: el.dataset.t } }); toast('تم تفعيل الفصل الدراسي'); },
   'tpl-add': el => tplEdit(el.dataset.type, null), 'tpl-edit': el => tplEdit(el.dataset.type, +el.dataset.i),
-  'tpl-del': el => { const T = JSON.parse(JSON.stringify(S().notes || {})); T[el.dataset.type].splice(+el.dataset.i, 1); setS({ notes: { [el.dataset.type]: T[el.dataset.type] } }); },
+  'tpl-del': el => { const items = tplItems(el.dataset.type); items.splice(+el.dataset.i, 1); setS({ notes: { [el.dataset.type]: items } }); },
   'pin-set': pinSet, 'pin-del': pinDel,
   'backup-export': backupExport, 'backup-import': backupImport,
+  'wipe-all': wipeAll,
   install,
   logout: async () => {
     if (!await confirmBox({ title: store.mode === 'demo' ? 'الخروج' : 'تسجيل الخروج', msg: store.mode === 'demo' ? 'ستبقى البيانات التجريبية محفوظة على هذا الجهاز.' : 'ستبقى بياناتك محفوظة في حسابك ويمكنك الدخول من أي جهاز.', ok: 'خروج' })) return;
