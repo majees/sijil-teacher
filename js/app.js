@@ -6,6 +6,7 @@ import {
   confirmBox, formBox, loadLib, sha256, resizeImage, hpush, hreplace, hback, LS, SS
 } from './util.js';
 import { pdfHeader, makePdf, makeXlsx, fileReady, withBusy } from './exports.js';
+import { portal, portalOnStoreChange } from './portal-link.js';
 
 // ============ ثوابت ============
 const ATT = {
@@ -563,6 +564,8 @@ function vSettings() {
     ${s.pin?.hash ? `<div class="field" style="margin:12px 0 0"><label>القفل بعد الخروج من التطبيق بـ</label><select class="inp" data-ch="set" data-k="lockMin" data-num="1">
       ${[[0, 'فوراً'], [1, 'دقيقة'], [5, '5 دقائق'], [15, '15 دقيقة'], [60, 'ساعة']].map(([v, l]) => `<option value="${v}" ${Number(s.lockMin ?? 5) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}</div>
 
+  ${portalSection()}
+
   <div class="sec-title">النسخ الاحتياطي</div><div class="card">
     <p class="small muted" style="margin-top:0">نسخة كاملة من كل البيانات (الصفوف، الطلاب، الحضور، الدرجات، الملاحظات، الصور والإعدادات) في ملف واحد.</p>
     <div class="row"><button class="btn grow" data-a="backup-export">${icon('download', 18)} حفظ نسخة</button><button class="btn sec grow" data-a="backup-import">${icon('up', 18)} استيراد نسخة</button></div></div>
@@ -577,6 +580,78 @@ function vSettings() {
     <button class="btn sec block" style="margin-top:12px" data-a="install">📲 تثبيت التطبيق على الجوال</button>
     <p class="muted tiny center" style="margin:10px 0 0">سجل المعلم · الإصدار 1.0</p></div>
   </div>`;
+}
+
+// ---------- الربط مع بوابة الدرجات ----------
+const PORTAL_URL = 'https://majees.github.io/grades/';
+function portalStatus() {
+  const P = portal;
+  if (P.status === 'error') return `<span style="color:var(--a)">⚠️ ${h(P.error)}</span>`;
+  if (P.status === 'syncing') return '🔄 جارٍ النشر في البوابة…';
+  if (!P.ready || P.status === 'wait') return '⏳ جارٍ تحميل البيانات…';
+  if (P.status === 'ok') { const d = new Date(P.lastSync); return `✅ البوابة محدّثة (${pad(d.getHours())}:${pad(d.getMinutes())})`; }
+  return '✅ متصل';
+}
+function portalSection() {
+  const cfg = S().portal || {}; const P = portal;
+  const head = `<div class="sec-title">الربط مع بوابة الدرجات</div>`;
+  const intro = `<p class="small muted" style="margin-top:0">عند الربط تُنشر الأنشطة والدرجات تلقائياً في <a href="${PORTAL_URL}" target="_blank" rel="noopener">بوابة الدرجات</a> ليطّلع عليها الطالب وولي الأمر برقمه السري. الحالات (غ، م، مع) تظهر صفراً.</p>`;
+  if (store.mode === 'demo') return head + `<div class="card">${intro}<div class="muted small">الربط متاح بعد الدخول بحساب (ليس في الوضع التجريبي).</div></div>`;
+  if (!cfg.email || !P.user) {
+    return head + `<div class="card">${intro}
+      ${cfg.email ? `<div class="small" style="margin-bottom:10px">الربط مفعّل بالحساب <b dir="ltr">${h(cfg.email)}</b>. سجّل الدخول للبوابة على هذا الجهاز ليستمر النشر منه.</div>` : ''}
+      <div class="row"><button class="btn grow" data-a="plink-login">🔗 ${cfg.email ? 'الدخول للبوابة على هذا الجهاز' : 'ربط ببوابة الدرجات'}</button>
+      ${cfg.email ? '<button class="btn sm ghost" style="color:var(--a)" data-a="plink-off">إلغاء الربط</button>' : ''}</div></div>`;
+  }
+  const opts = P.portalClasses();
+  const map = cfg.map || {};
+  const rows = classesNow().map(c => {
+    const cur = map[c.id] || ''; const r = P.report[c.id];
+    const sel = `<select class="inp" data-ch="plink-map" data-cid="${c.id}" style="max-width:170px">
+      <option value="">— بدون ربط —</option>${opts.map(o => `<option value="${h(o)}" ${o === cur ? 'selected' : ''}>${h(o)}</option>`).join('')}
+      ${cur && !opts.includes(cur) ? `<option value="${h(cur)}" selected>${h(cur)}</option>` : ''}</select>`;
+    let info = '';
+    if (cur && r) {
+      info = `<div class="small ${r.unmatched.length ? '' : 'muted'}">${r.matched} من ${r.total} طالباً مطابقاً في البوابة</div>`;
+      if (r.unmatched.length) info += `<div class="tiny muted" style="margin:4px 0">غير موجودين في البوابة: ${r.unmatched.slice(0, 8).map(x => h(x.name)).join('، ')}${r.unmatched.length > 8 ? ' …' : ''}</div>
+        <button class="btn sm sec" data-a="plink-add" data-cid="${c.id}">➕ إضافتهم إلى البوابة (${r.unmatched.length})</button>`;
+    }
+    return `<div class="item" style="flex-wrap:wrap;align-items:flex-start"><div class="grow"><b>${h(c.name)}</b>${info}</div>${sel}</div>`;
+  }).join('');
+  return head + `<div class="card">${intro}
+    <div class="row"><div class="grow"><b dir="ltr">${h(P.user)}</b><div class="small">${portalStatus()}</div></div>
+      <button class="btn sm sec" data-a="plink-sync">مزامنة الآن</button><button class="btn sm ghost" style="color:var(--a)" data-a="plink-off">إلغاء الربط</button></div>
+    <div class="small muted" style="margin:12px 0 6px">اختر الصف المقابل في البوابة لكل صف (تتم مطابقة الطلاب بالاسم):</div>
+    <div class="card tight list" style="margin:0">${rows || '<div class="item muted">لا توجد صفوف في الفصل الحالي</div>'}</div>
+    <p class="tiny muted" style="margin:10px 0 0">عدّل الأنشطة من سجل المعلم فقط؛ أي تعديل عليها من البوابة يُستبدل بما في السجل. الأنشطة التي تضيفها في البوابة مباشرة تبقى كما هي.</p></div>`;
+}
+// يربط تلقائياً الصفوف التي لها صف بالاسم نفسه في البوابة
+function portalAutoMap() {
+  const cfg = S().portal; if (!cfg?.email || !portal.ready || !store.fromServer('settings', 'classes')) return;
+  const map = cfg.map || {}; const add = {};
+  for (const c of classesNow()) if (!(c.id in map)) { const m = portal.suggest(c.name); if (m) add[c.id] = m; }
+  if (Object.keys(add).length) setS({ portal: { map: add } });
+}
+async function portalLogin() {
+  const cfg = S().portal || {};
+  const r = await formBox({ title: 'ربط ببوابة الدرجات', submit: 'ربط', fields: [
+    { k: 'email', label: 'بريد المعلم في البوابة', type: 'email', value: cfg.email || '', required: true, placeholder: 'name@example.com' },
+    { k: 'pass', label: 'كلمة مرور البوابة', type: 'password', required: true }],
+    extra: '<p class="tiny muted">نفس البريد وكلمة المرور اللذين تدخل بهما صفحة المعلم في البوابة. لا تُحفظ كلمة المرور في السجل.</p>' });
+  if (!r) return;
+  try {
+    toast('جارٍ الربط…', { ms: 1500 });
+    const email = await portal.login(r.email, r.pass);
+    setS({ portal: { email } });
+    toast('تم الربط ببوابة الدرجات ✅');
+    portal.schedule(800);
+  } catch (e) {
+    toast(({ 'auth/invalid-credential': 'البريد أو كلمة المرور غير صحيحة', 'auth/wrong-password': 'كلمة المرور غير صحيحة', 'auth/network-request-failed': 'تحقق من اتصال الإنترنت', 'auth/too-many-requests': 'محاولات كثيرة — حاول لاحقاً' })[e.code] || e.message || 'تعذّر الربط', { err: true, ms: 4500 });
+  }
+}
+async function portalOff() {
+  if (!await confirmBox({ title: 'إلغاء الربط', msg: 'سيتوقف نشر الأنشطة في البوابة من جميع أجهزتك. ما نُشر سابقاً يبقى في البوابة.', ok: 'إلغاء الربط', danger: true })) return;
+  setS({ portal: DEL }); await portal.logout(); toast('تم إلغاء الربط');
 }
 
 // ============ أدوات الإجراءات ============
@@ -1449,6 +1524,13 @@ const A = {
   'pin-set': pinSet, 'pin-del': pinDel,
   'backup-export': backupExport, 'backup-import': backupImport,
   'wipe-all': wipeAll,
+  'plink-login': portalLogin, 'plink-off': portalOff,
+  'plink-sync': async () => { await portal.syncNow(); if (portal.status === 'ok') toast('تمت المزامنة مع البوابة'); else if (portal.status === 'error') toast(portal.error, { err: true }); },
+  'plink-add': async el => {
+    const n = portal.report[el.dataset.cid]?.unmatched.length || 0;
+    if (!n || !await confirmBox({ title: 'إضافة إلى البوابة', msg: `إضافة ${n} طالباً إلى البوابة برقم سري جديد لكل طالب؟ يمكنك طباعة الأرقام السرية من صفحة المعلم في البوابة. (تأكد أولاً أن الاسم ليس مكتوباً بطريقة مختلفة في البوابة)`, ok: 'إضافة' })) return;
+    try { const k = await portal.addStudents(el.dataset.cid); toast(`تمت إضافة ${k} طالباً إلى البوابة`); } catch (e) { toast('تعذّرت الإضافة: ' + (e.message || e.code), { err: true }); }
+  },
   install,
   logout: async () => {
     if (!await confirmBox({ title: store.mode === 'demo' ? 'الخروج' : 'تسجيل الخروج', msg: store.mode === 'demo' ? 'ستبقى البيانات التجريبية محفوظة على هذا الجهاز.' : 'ستبقى بياناتك محفوظة في حسابك ويمكنك الدخول من أي جهاز.', ok: 'خروج' })) return;
@@ -1465,6 +1547,7 @@ document.addEventListener('change', e => {
   const k = el.dataset.ch;
   if (k === 'att-date') setView({ date: el.value || today() });
   else if (k === 'g-in') commitGradeInput(el);
+  else if (k === 'plink-map') { setS({ portal: { map: { [el.dataset.cid]: el.value } } }); toast(el.value ? 'تم ربط الصف' : 'أُلغي ربط الصف', { ms: 1200 }); }
   else if (k === 'set') {
     let v = el.value; if (el.dataset.num) { v = num(v); if (v == null) v = 0; }
     const parts = el.dataset.k.split('.'); const obj = {}; let o = obj;
@@ -1510,8 +1593,10 @@ window.addEventListener('store-error', e => {
 });
 
 // ============ التشغيل ============
+portal.onChange = () => { portalAutoMap(); if (view.name === 'settings') scheduleRender(); };
 store.onChange = () => {
   scheduleRender();
+  portalOnStoreChange();
   for (const m of modals) m.refresh?.();
   if (!notifiedOnce && store.ready && S().years) { notifiedOnce = true; setTimeout(maybeNotify, 1500); }
 };

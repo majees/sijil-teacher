@@ -60,6 +60,9 @@ export const store = {
   onChange: () => {},
   _unsubs: [],
   _pending: {},
+  serverLoaded: new Set(),
+  // هل وصلت البيانات من الخادم (وليس من ذاكرة الجهاز فقط)؟
+  fromServer(...cs) { return this.mode === 'demo' || cs.every(c => this.serverLoaded.has(c)); },
 
   hasCloud() {
     return !!(FIREBASE_CONFIG && FIREBASE_CONFIG.apiKey && !/^YOUR/.test(FIREBASE_CONFIG.apiKey));
@@ -101,6 +104,7 @@ export const store = {
     this.uid = user.uid;
     this.username = (user.email || '').split('@')[0];
     this.state = Object.fromEntries(COLLS.map(c => [c, {}]));
+    this.serverLoaded = new Set();
     const loaded = new Set();
     this.lastError = null;
     // لا ننتظر أكثر من 4 ثوانٍ: يظهر التطبيق بما وصل، والباقي يصل لاحقاً
@@ -116,6 +120,7 @@ export const store = {
           }
           this._pending[c] = snap.metadata.hasPendingWrites;
           if (c === 'settings' && !snap.metadata.fromCache) this.serverSettings = true;
+          if (!snap.metadata.fromCache) this.serverLoaded.add(c);
           this.sync.pending = Object.values(this._pending).some(Boolean);
           loaded.add(c);
           if (!this.ready && loaded.size === COLLS.length) this.ready = true;
