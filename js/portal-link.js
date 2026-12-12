@@ -67,6 +67,7 @@ export const portal = {
   report: {},          // classId -> { cls, total, linked }
   pendingDeletes: [],  // طلاب ينتظرون تأكيد الحذف من البوابة (عند حذف عدد كبير دفعة واحدة)
   _allowDelete: false,
+  holdDeletes: false,   // بعد استرجاع نسخة: لا يُحذف أي طالب من البوابة إلا بتأكيد المعلم
   onChange: () => { },
   _init: null, _unsubs: [], _timer: 0, _running: false, _again: false, _force: new Set(),
 
@@ -216,7 +217,7 @@ export const portal = {
     // طالب حُذف من السجل (لم يعد في أي صف) يُحذف من البوابة مع صفحته ورسائله ودرجاته
     const gone = students.filter(ps => ps.tsid && !live.has(ps.tsid) && !claimed.has(ps.id));
     this.pendingDeletes = [];
-    if (gone.length > MAX_AUTO_DELETE && !this._allowDelete) this.pendingDeletes = gone.map(x => ({ id: x.id, name: x.name, cls: x.cls }));
+    if ((gone.length > MAX_AUTO_DELETE || this.holdDeletes) && gone.length && !this._allowDelete) this.pendingDeletes = gone.map(x => ({ id: x.id, name: x.name, cls: x.cls }));
     else for (const ps of gone) {
       const id = ps.id;
       ops.push(b => b.delete(fsM.doc(db, 'students', id)));
@@ -301,7 +302,7 @@ export const portal = {
   },
 
   // تأكيد حذف عدد كبير من الطلاب دفعة واحدة
-  async confirmDeletes() { this._allowDelete = true; return this.syncNow(); }
+  async confirmDeletes() { this._allowDelete = true; this.holdDeletes = false; return this.syncNow(); }
 };
 
 // ربط التغييرات: أي تعديل في سجل المعلم ← مزامنة بعد ثوانٍ قليلة

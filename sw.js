@@ -1,5 +1,5 @@
 // Service Worker: يعمل التطبيق بدون إنترنت
-const CACHE = 'sijil-v3';
+const CACHE = 'sijil-v4';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/store.js', 'js/util.js', 'js/exports.js', 'js/config.js', 'js/portal-link.js',

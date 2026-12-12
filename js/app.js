@@ -566,13 +566,11 @@ function vSettings() {
 
   ${portalSection()}
 
-  <div class="sec-title">النسخ الاحتياطي</div><div class="card">
-    <p class="small muted" style="margin-top:0">نسخة كاملة من كل البيانات (الصفوف، الطلاب، الحضور، الدرجات، الملاحظات، الصور والإعدادات) في ملف واحد.</p>
-    <div class="row"><button class="btn grow" data-a="backup-export">${icon('download', 18)} حفظ نسخة</button><button class="btn sec grow" data-a="backup-import">${icon('up', 18)} استيراد نسخة</button></div></div>
+  <div class="sec-title" id="sec-backup">النسخ الاحتياطي</div>${backupSection()}
 
   <div class="sec-title" style="color:var(--a)">البدء من جديد</div><div class="card" style="border:1.5px solid var(--a)">
-    <p class="small" style="margin-top:0">عند الانتقال إلى مدرسة أخرى: يحذف <b>جميع</b> الصفوف والطلاب والحضور والدرجات والملاحظات والصور والإعدادات، ويبقى حسابك كما هو. <b>لا يمكن التراجع</b> إلا من نسخة احتياطية.</p>
-    <div class="row"><button class="btn sec grow" data-a="backup-export">${icon('download', 18)} حفظ نسخة أولاً</button><button class="btn danger grow" data-a="wipe-all">${icon('trash', 18)} حذف جميع البيانات</button></div></div>
+    <p class="small" style="margin-top:0">عند الانتقال إلى مدرسة أخرى: يحذف <b>جميع</b> الصفوف والطلاب والحضور والدرجات والملاحظات والصور والإعدادات، ويبقى حسابك والنسخ الاحتياطية كما هي. تُحفظ نسخة تلقائياً قبل الحذف، فتستطيع التراجع من قسم النسخ الاحتياطي.</p>
+    <div class="row"><button class="btn sec grow" data-a="cbk-save">☁️ حفظ نسخة أولاً</button><button class="btn danger grow" data-a="wipe-all">${icon('trash', 18)} حذف جميع البيانات</button></div></div>
 
   <div class="sec-title">الحساب والتطبيق</div><div class="card">
     <div class="row"><div class="grow"><b>${store.mode === 'demo' ? 'الوضع التجريبي' : h(store.username)}</b><div class="small">${syncBadge()}</div></div>
@@ -1354,7 +1352,94 @@ async function backupImport() {
   if (!await confirmBox({ title: 'استيراد نسخة احتياطية', msg: `النسخة بتاريخ <b>${h(when)}</b> وتحتوي <b>${n}</b> صف.<br>سيتم <b>استبدال جميع البيانات الحالية</b> بمحتوى النسخة. يُنصح بحفظ نسخة من بياناتك الحالية أولاً.`, ok: 'استبدال البيانات', danger: true })) return;
   settingsChecked = true; unlocked = true; SS.set('sj_unlock', '1');
   await withBusy('جارٍ استيراد البيانات', () => store.replaceAll(obj.data));
+  holdPortalDeletes();
   nav({ name: 'home' }, true); toast('تم استيراد النسخة بنجاح');
+}
+
+// ---------- النسخ الاحتياطية السحابية ----------
+const bk = { list: null, loading: false, err: '' };
+const BK_KIND = { manual: ['📌', 'يدوية'], auto: ['🔄', 'تلقائية'], safety: ['🛟', 'احتياطية'] };
+const AUTO_KEEP = 7, SAFETY_KEEP = 5;
+function fmtDT(ms) {
+  const d = new Date(ms); let hh = d.getHours(); const ap = hh < 12 ? 'ص' : 'م'; hh = hh % 12 || 12;
+  return `${dayName(ymd(d))} ${fmtD(ymd(d))} — الساعة ${hh}:${pad(d.getMinutes())} ${ap}`;
+}
+async function loadBackups() {
+  if (bk.loading) return; bk.loading = true; bk.err = '';
+  try { bk.list = await store.backupList(); } catch (e) { console.error(e); bk.err = 'تعذّر تحميل قائمة النسخ — تحقق من الاتصال'; bk.list = []; }
+  bk.loading = false; if (view.name === 'settings') scheduleRender();
+}
+function holdPortalDeletes() { portal.holdDeletes = true; LS.set('sj_hold_del', '1'); }
+function backupSection() {
+  if (bk.list === null && !bk.loading) setTimeout(loadBackups, 0);
+  const auto = S().autoBackup !== false;
+  const rows = (bk.list || []).map(b => {
+    const [ic, kl] = BK_KIND[b.kind] || BK_KIND.manual; const c = b.counts || {};
+    return `<div class="item" style="align-items:flex-start"><span style="font-size:1.2rem">${ic}</span>
+      <div class="grow"><b class="small">${fmtDT(b.at)}</b>
+        <div class="tiny muted">نسخة ${kl}${b.note ? ' · ' + h(b.note) : ''} · ${c.classes ?? 0} صف · ${c.students ?? 0} طالب · ${c.activities ?? 0} نشاط</div></div>
+      <button class="btn sm sec" data-a="cbk-restore" data-id="${b.id}">استرجاع</button>
+      <button class="mini-btn" data-a="cbk-del" data-id="${b.id}" aria-label="حذف النسخة">${icon('trash', 16)}</button></div>`;
+  }).join('');
+  return `<div class="card">
+    <p class="small muted" style="margin-top:0">نسخة كاملة من كل البيانات (الصفوف، الطلاب، الحضور، الدرجات، الملاحظات، الصور والإعدادات) تُحفظ ${store.mode === 'demo' ? 'على هذا الجهاز (الوضع التجريبي)' : 'في حسابك على السحابة، وتستطيع استرجاعها من أي جهاز'}. حذف جميع البيانات لا يحذف هذه النسخ.</p>
+    <button class="btn block" data-a="cbk-save">☁️ حفظ نسخة الآن</button>
+    ${store.mode === 'cloud' ? `<label class="check"><input type="checkbox" data-ch="auto-bk" ${auto ? 'checked' : ''}> نسخة تلقائية يومياً عند فتح التطبيق (يُحتفظ بآخر ${AUTO_KEEP})</label>` : ''}
+    <div class="row" style="justify-content:space-between;margin:10px 0 6px"><b class="small">النسخ المحفوظة ${bk.list ? `(${bk.list.length})` : ''}</b><button class="btn sm ghost" data-a="cbk-reload">تحديث</button></div>
+    ${bk.loading || bk.list === null ? '<div class="muted small center" style="padding:10px">جارٍ التحميل…</div>'
+      : bk.err ? `<div class="small" style="color:var(--a)">${h(bk.err)}</div>`
+      : rows ? `<div class="card tight list" style="margin:0;background:var(--card2);box-shadow:none">${rows}</div>` : '<div class="muted small center" style="padding:10px">لا توجد نسخ محفوظة بعد</div>'}
+    <details style="margin-top:12px"><summary class="small" style="cursor:pointer;color:var(--pr-d);font-weight:700">ملف على الجهاز (تصدير / استيراد)</summary>
+      <div class="row" style="margin-top:8px"><button class="btn sec grow" data-a="backup-export">${icon('download', 18)} حفظ في ملف</button><button class="btn sec grow" data-a="backup-import">${icon('up', 18)} استيراد من ملف</button></div></details>
+  </div>`;
+}
+async function cloudBackupSave() {
+  const r = await formBox({ title: 'حفظ نسخة احتياطية', submit: 'حفظ', fields: [{ k: 'note', label: 'ملاحظة للنسخة (اختياري)', placeholder: 'مثال: نهاية الفصل الأول' }] });
+  if (!r) return;
+  const res = await withBusy('جارٍ حفظ النسخة', () => store.backupSave({ kind: 'manual', note: r.note }), 'تعذّر حفظ النسخة');
+  if (!res) return;
+  bk.list = null; render();
+  toast(res.queued ? 'حُفظت النسخة على الجهاز وستُرفع عند الاتصال' : `تم حفظ النسخة — ${fmtDT(res.at)}`, { ms: 3500 });
+}
+async function cloudBackupRestore(id) {
+  const b = (bk.list || []).find(x => x.id === id); if (!b) return;
+  const c = b.counts || {};
+  if (!await confirmBox({ title: 'استرجاع نسخة احتياطية', ok: 'استرجاع', danger: true,
+    msg: `النسخة المحفوظة <b>${fmtDT(b.at)}</b><br>${c.classes ?? 0} صف · ${c.students ?? 0} طالب · ${c.activities ?? 0} نشاط${b.note ? `<br>ملاحظة: ${h(b.note)}` : ''}<br><br>سيتم <b>استبدال جميع البيانات الحالية</b> بمحتوى هذه النسخة. ستُحفظ نسخة من بياناتك الحالية تلقائياً قبل الاسترجاع.` })) return;
+  const ok = await withBusy('جارٍ استرجاع النسخة', async () => {
+    const data = await store.backupLoad(id);
+    if (Object.keys(store.state.classes).length) await store.backupSave({ kind: 'safety', note: 'قبل الاسترجاع' });
+    settingsChecked = true; unlocked = true; SS.set('sj_unlock', '1');
+    await store.replaceAll(data); holdPortalDeletes(); return true;
+  }, 'تعذّر استرجاع النسخة — تحقق من الاتصال');
+  if (!ok) return;
+  bk.list = null; nav({ name: 'home' }, true);
+  toast(`تم استرجاع نسخة ${fmtDT(b.at)}`, { ms: 3500 });
+}
+async function cloudBackupDelete(id) {
+  const b = (bk.list || []).find(x => x.id === id); if (!b) return;
+  if (!await confirmBox({ title: 'حذف النسخة', msg: `حذف النسخة المحفوظة ${fmtDT(b.at)}؟`, ok: 'حذف', danger: true })) return;
+  await store.backupDelete(id, b.parts || 1);
+  bk.list = (bk.list || []).filter(x => x.id !== id); render(); toast('تم حذف النسخة');
+}
+// نسخة تلقائية يومية: مرة واحدة لكل جلسة بعد وصول كل البيانات من الخادم
+let autoBkChecked = false;
+async function maybeAutoBackup() {
+  if (autoBkChecked || store.mode !== 'cloud' || !store.ready || S().autoBackup === false) return;
+  if (!store.fromServer('settings', 'classes', 'activities', 'attendance', 'notes', 'photos')) return;
+  autoBkChecked = true;
+  if (!Object.keys(store.state.classes).length) return;
+  try {
+    const list = await store.backupList();
+    const lastAuto = list.find(b => b.kind === 'auto');
+    if (!lastAuto || Date.now() - lastAuto.at > 20 * 3600000) {
+      const res = await store.backupSave({ kind: 'auto' }); list.unshift(res);
+    }
+    // الإبقاء على آخر 7 نسخ تلقائية و5 احتياطية
+    for (const [kind, keep] of [['auto', AUTO_KEEP], ['safety', SAFETY_KEEP]])
+      for (const old of list.filter(b => b.kind === kind).slice(keep)) await store.backupDelete(old.id, old.parts || 1);
+    bk.list = null; if (view.name === 'settings') scheduleRender();
+  } catch (e) { console.warn('auto backup', e); }
 }
 
 // ---------- حذف جميع البيانات ----------
@@ -1363,10 +1448,17 @@ async function wipeAll() {
   const counts = `${Object.keys(st.classes).length} صف، ${Object.values(st.classes).reduce((n, c) => n + (c.students || []).length, 0)} طالب، ${Object.keys(st.activities).length} نشاط`;
   const r = await formBox({ title: 'حذف جميع البيانات', submit: 'حذف نهائي', danger: true, fields: [
     { k: 'w', label: 'للتأكيد اكتب كلمة: حذف', required: true, placeholder: 'حذف' }],
-    extra: `<p class="small" style="color:var(--a);margin:0">سيتم حذف: ${counts}، مع الحضور والملاحظات والصور والإعدادات من كل أجهزتك. لا يمكن التراجع.</p>` });
+    extra: `<p class="small" style="color:var(--a);margin:0">سيتم حذف: ${counts}، مع الحضور والملاحظات والصور والإعدادات من كل أجهزتك${S().portal?.email ? '، ويُلغى الربط مع بوابة الدرجات (ما نُشر فيها يبقى)' : ''}.</p>
+      <p class="small muted" style="margin:6px 0 0">تُحفظ نسخة احتياطية تلقائياً قبل الحذف، وتبقى النسخ المحفوظة كما هي فتستطيع الاسترجاع لاحقاً.</p>` });
   if (!r) return;
   if (r.w.replace(/\s/g, '') !== 'حذف') { toast('لم يتم الحذف: الكلمة غير مطابقة', { err: true }); return; }
-  await withBusy('جارٍ حذف البيانات', () => store.replaceAll({}));
+  const ok = await withBusy('جارٍ حفظ نسخة ثم حذف البيانات', async () => {
+    try { await store.backupSave({ kind: 'safety', note: 'قبل حذف جميع البيانات' }); }
+    catch (e) { if (!await confirmBox({ title: 'تعذّر حفظ نسخة', msg: 'لم أستطع حفظ نسخة احتياطية قبل الحذف. هل تريد الحذف بدون نسخة؟', ok: 'حذف بدون نسخة', danger: true })) return false; }
+    await store.replaceAll({}); return true;
+  }, 'تعذّر حذف البيانات');
+  if (!ok) return;
+  bk.list = null;
   try { Object.keys(localStorage).filter(k => k.startsWith('sj_last_') || k.startsWith('sj_bday_')).forEach(k => localStorage.removeItem(k)); } catch (e) { }
   settingsChecked = false; unlocked = true; SS.set('sj_unlock', '1');
   view = { name: 'home' }; hreplace({ v: view }); render();
@@ -1522,12 +1614,13 @@ const A = {
   'pin-set': pinSet, 'pin-del': pinDel,
   'backup-export': backupExport, 'backup-import': backupImport,
   'wipe-all': wipeAll,
+  'cbk-save': cloudBackupSave, 'cbk-restore': el => cloudBackupRestore(el.dataset.id), 'cbk-del': el => cloudBackupDelete(el.dataset.id), 'cbk-reload': () => { bk.list = null; render(); },
   'plink-login': portalLogin, 'plink-off': portalOff,
   'plink-sync': async () => { await portal.syncNow(); if (portal.status === 'ok') toast('تمت المزامنة مع البوابة'); else if (portal.status === 'error') toast(portal.error, { err: true }); },
   'plink-del': async () => {
     const n = portal.pendingDeletes.length;
     if (!n || !await confirmBox({ title: 'حذف من البوابة', msg: `حذف ${n} طالباً من بوابة الدرجات مع صفحاتهم ورسائلهم؟ لا يمكن التراجع.`, ok: 'حذف', danger: true })) return;
-    await portal.confirmDeletes(); toast(portal.status === 'error' ? portal.error : 'تم الحذف من البوابة', { err: portal.status === 'error' });
+    await portal.confirmDeletes(); LS.del('sj_hold_del'); toast(portal.status === 'error' ? portal.error : 'تم الحذف من البوابة', { err: portal.status === 'error' });
   },
 
   install,
@@ -1546,6 +1639,7 @@ document.addEventListener('change', e => {
   const k = el.dataset.ch;
   if (k === 'att-date') setView({ date: el.value || today() });
   else if (k === 'g-in') commitGradeInput(el);
+  else if (k === 'auto-bk') { setS({ autoBackup: el.checked }); toast(el.checked ? 'تم تفعيل النسخ التلقائي' : 'تم إيقاف النسخ التلقائي', { ms: 1400 }); }
   else if (k === 'plink-map') { setS({ portal: { map: { [el.dataset.cid]: el.value } } }); toast(el.value ? 'تم ربط الصف' : 'أُلغي ربط الصف', { ms: 1200 }); }
   else if (k === 'set') {
     let v = el.value; if (el.dataset.num) { v = num(v); if (v == null) v = 0; }
@@ -1592,12 +1686,19 @@ window.addEventListener('store-error', e => {
 });
 
 // ============ التشغيل ============
-portal.onChange = () => { portalAutoMap(); if (view.name === 'settings') scheduleRender(); };
+portal.onChange = () => {
+  portalAutoMap();
+  // بعد استرجاع نسخة: يُرفع الإيقاف تلقائياً إذا لم يكن هناك طلاب ينتظرون الحذف
+  if (portal.holdDeletes && portal.status === 'ok' && !portal.pendingDeletes.length) { portal.holdDeletes = false; LS.del('sj_hold_del'); }
+  if (view.name === 'settings') scheduleRender();
+};
+if (LS.get('sj_hold_del')) portal.holdDeletes = true;
 store.onChange = () => {
   scheduleRender();
   portalOnStoreChange();
   for (const m of modals) m.refresh?.();
   if (!notifiedOnce && store.ready && S().years) { notifiedOnce = true; setTimeout(maybeNotify, 1500); }
+  if (!autoBkChecked) setTimeout(maybeAutoBackup, 3000);
 };
 async function boot() {
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });

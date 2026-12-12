@@ -128,9 +128,9 @@ export async function fileReady(file) {
   });
 }
 
-export async function withBusy(label, fn) {
+export async function withBusy(label, fn, errMsg = 'حدث خطأ أثناء إنشاء الملف') {
   const m = openModal({ title: label, body: '<div class="spinner" style="margin:20px auto"></div><p class="center muted">يرجى الانتظار…</p>' });
   const close = () => new Promise(res => closeModalThen(res));
   try { const r = await fn(); await close(); return r; }
-  catch (e) { console.error(e); await close(); toast('حدث خطأ أثناء إنشاء الملف', { err: true }); return null; }
+  catch (e) { console.error(e); await close(); toast(errMsg, { err: true }); return null; }
 }

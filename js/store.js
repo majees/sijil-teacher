@@ -198,6 +198,56 @@ export const store = {
     return Promise.all(commits);
   },
 
+  // ---------- النسخ الاحتياطية السحابية ----------
+  // تُحفظ في users/{uid}/backups (البيانات الوصفية) و users/{uid}/backupParts (المحتوى مقسّماً)
+  // ولا تتأثر بحذف جميع البيانات ولا باسترجاع نسخة.
+  _demoBk() { try { return JSON.parse(localStorage.getItem('sijil_demo_backups') || '[]'); } catch (e) { return []; } },
+  _demoBkSave(list) { localStorage.setItem('sijil_demo_backups', JSON.stringify(list)); },
+  async backupList() {
+    if (this.mode === 'demo') return this._demoBk().map(({ data, ...m }) => m).sort((a, b) => b.at - a.at);
+    const { fsM, db } = fb;
+    const snap = await fsM.getDocs(fsM.collection(db, 'users', this.uid, 'backups'));
+    return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.at - a.at);
+  },
+  async backupSave(meta = {}) {
+    const state = this.dump();
+    const json = JSON.stringify(state);
+    const counts = {
+      classes: Object.keys(state.classes || {}).length,
+      students: Object.values(state.classes || {}).reduce((n, c) => n + (c.students || []).length, 0),
+      activities: Object.keys(state.activities || {}).length
+    };
+    const id = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    const CH = 200000; const parts = [];
+    for (let i = 0; i < json.length; i += CH) parts.push(json.slice(i, i + CH));
+    const m = { kind: meta.kind || 'manual', note: meta.note || '', at: Date.now(), parts: parts.length, size: json.length, counts };
+    if (this.mode === 'demo') {
+      const list = this._demoBk(); list.push({ id, ...m, data: json });
+      this._demoBkSave(list); return { id, ...m };
+    }
+    const ops = parts.map((d, i) => ({ c: 'backupParts', id: `${id}_${i}`, data: { bid: id, i, d } }));
+    ops.push({ c: 'backups', id, data: m });
+    const done = this._batch(ops).then(() => 'saved');
+    const r = await Promise.race([done, new Promise(res => setTimeout(() => res('queued'), 8000))]);
+    return { id, ...m, queued: r === 'queued' };
+  },
+  async backupLoad(id) {
+    if (this.mode === 'demo') { const b = this._demoBk().find(x => x.id === id); if (!b) throw new Error('not-found'); return JSON.parse(b.data); }
+    const { fsM } = fb;
+    const meta = await fsM.getDoc(this._ref('backups', id));
+    if (!meta.exists()) throw new Error('not-found');
+    const n = meta.data().parts || 1;
+    const docs = await Promise.all(Array.from({ length: n }, (_, i) => fsM.getDoc(this._ref('backupParts', `${id}_${i}`))));
+    if (docs.some(d => !d.exists())) throw new Error('incomplete');
+    return JSON.parse(docs.map(d => d.data().d).join(''));
+  },
+  async backupDelete(id, parts = 1) {
+    if (this.mode === 'demo') { this._demoBkSave(this._demoBk().filter(x => x.id !== id)); return; }
+    const ops = Array.from({ length: parts }, (_, i) => ({ c: 'backupParts', id: `${id}_${i}`, del: true }));
+    ops.push({ c: 'backups', id, del: true });
+    await Promise.race([this._batch(ops), new Promise(res => setTimeout(res, 6000))]);
+  },
+
   // ---------- النسخ الاحتياطي ----------
   dump() { return clone(this.state); },
   replaceAll(data) {
