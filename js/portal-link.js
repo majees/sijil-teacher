@@ -1,6 +1,7 @@
 // الربط مع بوابة الدرجات (https://majees.github.io/grades/)
 // كل نشاط ودرجة في سجل المعلم تُنسخ تلقائياً إلى البوابة ليطّلع عليها الطالب وولي الأمر.
 // الأنشطة المنسوخة رقمها في البوابة يبدأ بـ T_ ، والأنشطة التي تُضاف من البوابة مباشرة لا تُلمس.
+// الطلاب: كل طالب في البوابة مربوط بطالبه في السجل عبر الحقل tsid، فالإضافة والتعديل والحذف في السجل تنتقل للبوابة.
 import { store } from './store.js';
 import { normDigits } from './util.js';
 
@@ -13,6 +14,7 @@ const PORTAL_CONFIG = {
 };
 const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
 const PFX = 'T_';
+const MAX_AUTO_DELETE = 10; // حذف أكثر من هذا العدد دفعة واحدة يحتاج تأكيداً من المعلم
 const ALL = 'الكل';
 
 // ---------- أدوات ----------
@@ -62,7 +64,9 @@ export const portal = {
   status: 'idle',      // idle | wait | syncing | ok | error
   error: '',
   lastSync: 0,
-  report: {},          // classId -> { cls, total, matched, unmatched: [students] }
+  report: {},          // classId -> { cls, total, linked }
+  pendingDeletes: [],  // طلاب ينتظرون تأكيد الحذف من البوابة (عند حذف عدد كبير دفعة واحدة)
+  _allowDelete: false,
   onChange: () => { },
   _init: null, _unsubs: [], _timer: 0, _running: false, _again: false, _force: new Set(),
 
@@ -159,28 +163,88 @@ export const portal = {
     const pActs = Object.fromEntries(this.data.activities.map(a => [a.id, a]));
     const pScores = Object.fromEntries(this.data.grades.map(g => [g.id, g.scores || {}]));
 
-    // فهرس طلاب البوابة: الصف ← الاسم ← الطالب (الاسم المكرر في الصف نفسه لا يُطابَق)
-    const idx = {};
-    for (const s of pStudents) {
-      const k = normCls(s.cls), n = normName(s.name);
-      const m = idx[k] || (idx[k] = {});
-      m[n] = n in m ? null : s;
+    // ---------- الطلاب ----------
+    const ops = []; const touchedCls = new Set(); const changedStu = new Set();
+    const live = new Set();
+    for (const c of Object.values(store.state.classes)) for (const st of c.students || []) live.add(st.id);
+    const students = pStudents.map(ps => ({ ...ps })); const sById = Object.fromEntries(students.map(x => [x.id, x]));
+    const byT = {};
+    for (const ps of students) if (ps.tsid && live.has(ps.tsid) && !byT[ps.tsid]) byT[ps.tsid] = ps;
+    const claimed = new Set(Object.values(byT).map(ps => ps.id));
+    const used = {}; let nextS = 0;
+    for (const ps of pStudents) {
+      if (ps.pin) used[ps.pin] = true;
+      const n = parseInt(String(ps.id).replace('S', ''), 10); if (!isNaN(n) && n > nextS) nextS = n;
     }
 
-    const desired = {}; const report = {};
-    for (const [cid, c] of Object.entries(store.state.classes)) {
-      const cls = map[cid]; if (!cls) continue;
-      const ix = idx[normCls(cls)] || {};
-      const sm = {}; const unmatched = [];
-      for (const s of c.students || []) { const p = ix[normName(s.name)]; if (p) sm[s.id] = p.id; else unmatched.push(s); }
-      report[cid] = { cls, total: (c.students || []).length, matched: Object.keys(sm).length, unmatched };
+    // الصفوف المربوطة: الفصل الحالي أولاً حتى يُعتمد اسمه وصفه عند تكرار الطالب في أكثر من فصل
+    const cur = store.state.settings.main?.cur || {};
+    const linkedClasses = Object.entries(store.state.classes).filter(([cid]) => map[cid])
+      .sort(([, a], [, b]) => (b.y === cur.y && b.t === cur.t) - (a.y === cur.y && a.t === cur.t));
+    const smAll = {}; const report = {};
+    for (const [cid, c] of linkedClasses) {
+      const cls = map[cid]; const sm = {};
+      for (const st of c.students || []) {
+        const name = String(st.name || '').replace(/\s+/g, ' ').trim(); if (!name) continue;
+        let ps = byT[st.id];
+        if (!ps) { // طالب غير مربوط: يُطابق بالاسم في الصف نفسه، وإلا يُضاف جديداً
+          const n = normName(name);
+          ps = students.find(x => !claimed.has(x.id) && normCls(x.cls) === normCls(cls) && normName(x.name) === n);
+          if (ps) {
+            const id = ps.id;
+            ops.push(b => b.set(fsM.doc(db, 'students', id), { tsid: st.id, name }, { merge: true }));
+            ps.name = name;
+          } else {
+            let pin; do { pin = String(Math.floor(100000 + Math.random() * 900000)); } while (used[pin]); used[pin] = true;
+            ps = { id: 'S' + (++nextS), name, cls, pin };
+            const data = { name, cls, pin, tsid: st.id };
+            const id = ps.id;
+            ops.push(b => b.set(fsM.doc(db, 'students', id), data));
+            students.push(ps); sById[id] = ps;
+          }
+          ps.tsid = st.id; claimed.add(ps.id); byT[st.id] = ps; changedStu.add(ps.id);
+        } else if (ps.name !== name && !smAll[st.id]) { // تعديل الاسم في السجل
+          const id = ps.id;
+          ops.push(b => b.update(fsM.doc(db, 'students', id), { name }));
+          ps.name = name; changedStu.add(id);
+        }
+        sm[st.id] = ps.id; smAll[st.id] = ps.id;
+      }
+      report[cid] = { cls, total: (c.students || []).length, linked: Object.keys(sm).length };
+    }
+
+    // طالب حُذف من السجل (لم يعد في أي صف) يُحذف من البوابة مع صفحته ورسائله ودرجاته
+    const gone = students.filter(ps => ps.tsid && !live.has(ps.tsid) && !claimed.has(ps.id));
+    this.pendingDeletes = [];
+    if (gone.length > MAX_AUTO_DELETE && !this._allowDelete) this.pendingDeletes = gone.map(x => ({ id: x.id, name: x.name, cls: x.cls }));
+    else for (const ps of gone) {
+      const id = ps.id;
+      ops.push(b => b.delete(fsM.doc(db, 'students', id)));
+      if (ps.pin) {
+        const key = await keyOf(ps.pin);
+        const ms = await fsM.getDocs(fsM.collection(db, 'portal', key, 'messages'));
+        ms.docs.forEach(m => ops.push(b => b.delete(m.ref)));
+        ops.push(b => b.delete(fsM.doc(db, 'portal', key)));
+      }
+      for (const [aid, sc] of Object.entries(pScores)) if (!aid.startsWith(PFX) && id in sc) {
+        ops.push(b => b.update(fsM.doc(db, 'grades', aid), { ['scores.' + id]: fsM.deleteField() }));
+        pScores[aid] = { ...sc }; delete pScores[aid][id];
+      }
+      students.splice(students.indexOf(ps), 1); delete sById[id];
+    }
+    this._allowDelete = false;
+
+    // ---------- الأنشطة والدرجات ----------
+    const desired = {};
+    for (const [cid, c] of linkedClasses) {
+      const cls = map[cid];
       for (const [aid, a] of Object.entries(store.state.activities)) {
         if (a.classId !== cid) continue;
         const max = Number(a.max);
         if (!(max > 0) || !String(a.name || '').trim()) continue;
         const scores = {};
         for (const [sid, g] of Object.entries(a.grades || {})) {
-          const ps = sm[sid]; if (!ps || !g) continue;
+          const ps = smAll[sid]; if (!ps || !g || !sById[ps]) continue;
           if (g.s) scores[ps] = 0;                       // غائب / متأخر / لا يستحق = صفر (مثل سجل المعلم)
           else if (g.v != null && g.v !== '') scores[ps] = Number(g.v);
         }
@@ -188,8 +252,6 @@ export const portal = {
       }
     }
     this.report = report;
-
-    const ops = []; const touchedCls = new Set(); const changedStu = new Set();
     const newActs = { ...pActs }; const newScores = { ...pScores };
     for (const [pid, d] of Object.entries(desired)) {
       const cur = pActs[pid];
@@ -217,12 +279,12 @@ export const portal = {
       touchedCls.add(a.classes); delete newActs[pid]; delete newScores[pid];
     }
     this._force.forEach(c => touchedCls.add(c)); this._force.clear();
-    if (!ops.length && !touchedCls.size) return ops;
+    if (!ops.length && !touchedCls.size && !changedStu.size) return ops;
 
     // إعادة بناء صفحات الطلاب المتأثرين (ما يراه الطالب وولي الأمر)
     const ordered = Object.values(newActs).sort((x, y) => String(x.date || '').localeCompare(String(y.date || '')) ||
       (desired[x.id]?.order ?? 0) - (desired[y.id]?.order ?? 0) || String(x.id).localeCompare(String(y.id)));
-    const affected = pStudents.filter(s => s.pin && (changedStu.has(s.id) || [...touchedCls].some(c => appliesTo({ classes: c }, s.cls))));
+    const affected = students.filter(s => s.pin && (changedStu.has(s.id) || [...touchedCls].some(c => appliesTo({ classes: c }, s.cls))));
     for (const s of affected) {
       const key = await keyOf(s.pin);
       const data = {
@@ -238,26 +300,8 @@ export const portal = {
     return ops;
   },
 
-  // إضافة طلاب صف من سجل المعلم غير موجودين في البوابة (برقم سري جديد لكل طالب)
-  async addStudents(cid) {
-    const r = this.report[cid]; if (!r || !r.unmatched.length) return 0;
-    const { fsM, db } = F;
-    const used = {}; let next = 0;
-    for (const s of this.data.students) {
-      if (s.pin) used[s.pin] = true;
-      const n = parseInt(String(s.id).replace('S', ''), 10); if (!isNaN(n) && n > next) next = n;
-    }
-    const b = fsM.writeBatch(db);
-    for (const st of r.unmatched.slice(0, 200)) {
-      let pin; do { pin = String(Math.floor(100000 + Math.random() * 900000)); } while (used[pin]); used[pin] = true;
-      const id = 'S' + (++next); const name = String(st.name).replace(/\s+/g, ' ').trim();
-      b.set(fsM.doc(db, 'students', id), { name, cls: r.cls, pin });
-      b.set(fsM.doc(db, 'portal', await keyOf(pin)), { sid: id, name, cls: r.cls, items: [], updated: fsM.serverTimestamp() });
-    }
-    await b.commit();
-    this._force.add(r.cls); // تُبنى صفحاتهم بكل أنشطة الصف في المزامنة التالية
-    return Math.min(r.unmatched.length, 200);
-  }
+  // تأكيد حذف عدد كبير من الطلاب دفعة واحدة
+  async confirmDeletes() { this._allowDelete = true; return this.syncNow(); }
 };
 
 // ربط التغييرات: أي تعديل في سجل المعلم ← مزامنة بعد ثوانٍ قليلة

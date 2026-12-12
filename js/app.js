@@ -595,7 +595,7 @@ function portalStatus() {
 function portalSection() {
   const cfg = S().portal || {}; const P = portal;
   const head = `<div class="sec-title">الربط مع بوابة الدرجات</div>`;
-  const intro = `<p class="small muted" style="margin-top:0">عند الربط تُنشر الأنشطة والدرجات تلقائياً في <a href="${PORTAL_URL}" target="_blank" rel="noopener">بوابة الدرجات</a> ليطّلع عليها الطالب وولي الأمر برقمه السري. الحالات (غ، م، مع) تظهر صفراً.</p>`;
+  const intro = `<p class="small muted" style="margin-top:0">عند الربط تُنشر الأنشطة والدرجات والطلاب تلقائياً في <a href="${PORTAL_URL}" target="_blank" rel="noopener">بوابة الدرجات</a> ليطّلع عليها الطالب وولي الأمر برقمه السري. الحالات (غ، م، مع) تظهر صفراً.</p>`;
   if (store.mode === 'demo') return head + `<div class="card">${intro}<div class="muted small">الربط متاح بعد الدخول بحساب (ليس في الوضع التجريبي).</div></div>`;
   if (!cfg.email || !P.user) {
     return head + `<div class="card">${intro}
@@ -610,18 +610,16 @@ function portalSection() {
     const sel = `<select class="inp" data-ch="plink-map" data-cid="${c.id}" style="max-width:170px">
       <option value="">— بدون ربط —</option>${opts.map(o => `<option value="${h(o)}" ${o === cur ? 'selected' : ''}>${h(o)}</option>`).join('')}
       ${cur && !opts.includes(cur) ? `<option value="${h(cur)}" selected>${h(cur)}</option>` : ''}</select>`;
-    let info = '';
-    if (cur && r) {
-      info = `<div class="small ${r.unmatched.length ? '' : 'muted'}">${r.matched} من ${r.total} طالباً مطابقاً في البوابة</div>`;
-      if (r.unmatched.length) info += `<div class="tiny muted" style="margin:4px 0">غير موجودين في البوابة: ${r.unmatched.slice(0, 8).map(x => h(x.name)).join('، ')}${r.unmatched.length > 8 ? ' …' : ''}</div>
-        <button class="btn sm sec" data-a="plink-add" data-cid="${c.id}">➕ إضافتهم إلى البوابة (${r.unmatched.length})</button>`;
-    }
+    const info = cur && r ? `<div class="small muted">${r.linked} من ${r.total} طالباً في البوابة</div>` : '';
     return `<div class="item" style="flex-wrap:wrap;align-items:flex-start"><div class="grow"><b>${h(c.name)}</b>${info}</div>${sel}</div>`;
   }).join('');
   return head + `<div class="card">${intro}
     <div class="row"><div class="grow"><b dir="ltr">${h(P.user)}</b><div class="small">${portalStatus()}</div></div>
       <button class="btn sm sec" data-a="plink-sync">مزامنة الآن</button><button class="btn sm ghost" style="color:var(--a)" data-a="plink-off">إلغاء الربط</button></div>
-    <div class="small muted" style="margin:12px 0 6px">اختر الصف المقابل في البوابة لكل صف (تتم مطابقة الطلاب بالاسم):</div>
+    ${P.pendingDeletes.length ? `<div class="card tight" style="border:1.5px solid var(--a);margin:12px 0 0;padding:12px">
+      <div class="small"><b>⚠️ ${P.pendingDeletes.length} طالباً حُذفوا من السجل</b> وما زالوا في البوابة: ${P.pendingDeletes.slice(0, 6).map(x => h(x.name)).join('، ')}${P.pendingDeletes.length > 6 ? ' …' : ''}</div>
+      <button class="btn sm danger" style="margin-top:8px" data-a="plink-del">حذفهم من البوابة</button></div>` : ''}
+    <div class="small muted" style="margin:12px 0 6px">اختر الصف المقابل في البوابة لكل صف. الطالب الذي تضيفه في السجل يُضاف للبوابة برقم سري جديد (تجده في صفحة المعلم بالبوابة)، والذي تحذفه يُحذف منها:</div>
     <div class="card tight list" style="margin:0">${rows || '<div class="item muted">لا توجد صفوف في الفصل الحالي</div>'}</div>
     <p class="tiny muted" style="margin:10px 0 0">عدّل الأنشطة من سجل المعلم فقط؛ أي تعديل عليها من البوابة يُستبدل بما في السجل. الأنشطة التي تضيفها في البوابة مباشرة تبقى كما هي.</p></div>`;
 }
@@ -1526,11 +1524,12 @@ const A = {
   'wipe-all': wipeAll,
   'plink-login': portalLogin, 'plink-off': portalOff,
   'plink-sync': async () => { await portal.syncNow(); if (portal.status === 'ok') toast('تمت المزامنة مع البوابة'); else if (portal.status === 'error') toast(portal.error, { err: true }); },
-  'plink-add': async el => {
-    const n = portal.report[el.dataset.cid]?.unmatched.length || 0;
-    if (!n || !await confirmBox({ title: 'إضافة إلى البوابة', msg: `إضافة ${n} طالباً إلى البوابة برقم سري جديد لكل طالب؟ يمكنك طباعة الأرقام السرية من صفحة المعلم في البوابة. (تأكد أولاً أن الاسم ليس مكتوباً بطريقة مختلفة في البوابة)`, ok: 'إضافة' })) return;
-    try { const k = await portal.addStudents(el.dataset.cid); toast(`تمت إضافة ${k} طالباً إلى البوابة`); } catch (e) { toast('تعذّرت الإضافة: ' + (e.message || e.code), { err: true }); }
+  'plink-del': async () => {
+    const n = portal.pendingDeletes.length;
+    if (!n || !await confirmBox({ title: 'حذف من البوابة', msg: `حذف ${n} طالباً من بوابة الدرجات مع صفحاتهم ورسائلهم؟ لا يمكن التراجع.`, ok: 'حذف', danger: true })) return;
+    await portal.confirmDeletes(); toast(portal.status === 'error' ? portal.error : 'تم الحذف من البوابة', { err: portal.status === 'error' });
   },
+
   install,
   logout: async () => {
     if (!await confirmBox({ title: store.mode === 'demo' ? 'الخروج' : 'تسجيل الخروج', msg: store.mode === 'demo' ? 'ستبقى البيانات التجريبية محفوظة على هذا الجهاز.' : 'ستبقى بياناتك محفوظة في حسابك ويمكنك الدخول من أي جهاز.', ok: 'خروج' })) return;
