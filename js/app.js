@@ -6,7 +6,7 @@ import {
   confirmBox, formBox, loadLib, sha256, resizeImage, hpush, hreplace, hback, LS, SS
 } from './util.js';
 import { pdfHeader, makePdf, makeXlsx, fileReady, withBusy } from './exports.js';
-import { portal, portalOnStoreChange } from './portal-link.js';
+import { portal, portalOnStoreChange, packPw } from './portal-link.js';
 
 // ============ ثوابت ============
 const ATT = {
@@ -233,7 +233,8 @@ function render() {
       default: html = vHome();
     }
   } catch (e) { console.error(e); html = vHome(); view = { name: 'home' }; }
-  app.innerHTML = html;
+  const pb = portalBanner();
+  app.innerHTML = pb ? (html.includes('</header>') ? html.replace('</header>', '</header>' + pb) : pb + html) : html;
   for (const [k, l, t] of scrolls) { const e = $(`[data-keep="${k}"]`); if (e) { e.scrollLeft = l; e.scrollTop = t; } }
   if (fk) {
     const e = $(`[data-fk="${CSS.escape(fk)}"]`);
@@ -582,6 +583,14 @@ function vSettings() {
 
 // ---------- الربط مع بوابة الدرجات ----------
 const PORTAL_URL = 'https://majees.github.io/grades/';
+// شريط أعلى السجل عندما يتوقف النشر في البوابة على هذا الجهاز
+function portalBanner() {
+  const at = portal.attention(); if (!at) return '';
+  const btn = at.kind === 'login' ? `<button class="btn sm" data-a="plink-login">🔗 الدخول للبوابة</button>`
+    : at.kind === 'error' ? `<button class="btn sm sec" data-a="plink-sync">إعادة المحاولة</button>`
+    : `<button class="btn sm sec" data-a="go" data-v="settings">مراجعة</button>`;
+  return `<div class="plink-banner" role="status"><span class="plink-ic">⚠️</span><div class="grow small">${h(at.text)}</div>${btn}</div>`;
+}
 function portalStatus() {
   const P = portal;
   if (P.status === 'error') return `<span style="color:var(--a)">⚠️ ${h(P.error)}</span>`;
@@ -610,19 +619,23 @@ function portalSection() {
       <div class="small"><b>⚠️ ${P.pendingDeletes.length} طالباً في البوابة ليسوا في صفوف الفصل الحالي</b>: ${P.pendingDeletes.slice(0, 6).map(x => h(x.name)).join('، ')}${P.pendingDeletes.length > 6 ? ' …' : ''}</div>
       <div class="tiny muted" style="margin-top:4px">لم يُحذفوا تلقائياً لأن العدد كبير. احذفهم إذا كنت تقصد ذلك (مثلاً بعد بداية نظيفة أو انتقال إلى فصل جديد).</div>
       <button class="btn sm danger" style="margin-top:8px" data-a="plink-del">حذفهم من البوابة</button></div>` : ''}
+    <div class="row" style="margin-top:10px;align-items:center"><div class="grow small">${cfg.pw ? '🔑 الدخول التلقائي مفعّل على كل أجهزتك' : '🔑 الدخول التلقائي غير مفعّل: سجّل الدخول للبوابة على كل جهاز مرة واحدة'}</div>
+      ${cfg.pw ? '<button class="btn sm ghost" data-a="plink-forget">إيقافه</button>' : '<button class="btn sm ghost" data-a="plink-login">تفعيله</button>'}</div>
     <p class="tiny muted" style="margin:10px 0 0">الطالب الجديد يحصل على رقم سري تلقائياً، تجده مع بطاقات الدخول في صفحة المعلم بالبوابة. صفحة المعلم في البوابة للعرض والرسائل فقط؛ كل التعديل من هنا.</p></div>`;
 }
 async function portalLogin() {
   const cfg = S().portal || {};
   const r = await formBox({ title: 'ربط ببوابة الدرجات', submit: 'ربط', fields: [
     { k: 'email', label: 'بريد المعلم في البوابة', type: 'email', value: cfg.email || '', required: true, placeholder: 'name@example.com' },
-    { k: 'pass', label: 'كلمة مرور البوابة', type: 'password', required: true }],
-    extra: '<p class="tiny muted">نفس البريد وكلمة المرور اللذين تدخل بهما صفحة المعلم في البوابة. لا تُحفظ كلمة المرور في السجل.</p>' });
+    { k: 'pass', label: 'كلمة مرور البوابة', type: 'password', required: true },
+    { k: 'remember', label: 'الدخول تلقائياً على كل أجهزتي', type: 'check', value: cfg.email ? !!cfg.pw : true }],
+    extra: '<p class="tiny muted">نفس البريد وكلمة المرور اللذين تدخل بهما صفحة المعلم في البوابة. عند اختيار الدخول التلقائي تُحفظ كلمة المرور في إعدادات حسابك الخاصة في السجل، فيدخل كل جهاز تفتح منه السجل للبوابة وحده. من يملك الدخول لحساب السجل يستطيع الوصول إليها.</p>' });
   if (!r) return;
   try {
     toast('جارٍ الربط…', { ms: 1500 });
     const email = await portal.login(r.email, r.pass);
-    setS({ portal: { email } });
+    setS({ portal: { email, pw: r.remember ? packPw(r.pass) : DEL } });
+    portal.autoError = '';
     toast('تم الربط ببوابة الدرجات ✅ يبدأ النشر الآن');
     portal.schedule(800);
   } catch (e) {
@@ -1600,6 +1613,7 @@ const A = {
   'wipe-all': wipeAll,
   'cbk-save': cloudBackupSave, 'cbk-restore': el => cloudBackupRestore(el.dataset.id), 'cbk-del': el => cloudBackupDelete(el.dataset.id), 'cbk-reload': () => { bk.list = null; render(); },
   'plink-login': portalLogin, 'plink-off': portalOff,
+  'plink-forget': async () => { if (!await confirmBox({ title: 'إيقاف الدخول التلقائي', msg: 'ستُحذف كلمة مرور البوابة من إعدادات حسابك. الأجهزة المسجّلة الآن تبقى تنشر، وأي جهاز جديد يحتاج تسجيل الدخول للبوابة مرة واحدة.', ok: 'إيقاف' })) return; setS({ portal: { pw: DEL } }); toast('أُوقف الدخول التلقائي'); },
   'plink-sync': async () => { await portal.syncNow(); if (portal.status === 'ok') toast('تمت المزامنة مع البوابة'); else if (portal.status === 'error') toast(portal.error, { err: true }); },
   'plink-del': async () => {
     const n = portal.pendingDeletes.length;
@@ -1672,7 +1686,7 @@ window.addEventListener('store-error', e => {
 portal.onChange = () => {
   // بعد استرجاع نسخة: يُرفع الإيقاف تلقائياً إذا لم يكن هناك طلاب ينتظرون الحذف
   if (portal.holdDeletes && portal.status === 'ok' && !portal.pendingDeletes.length) { portal.holdDeletes = false; LS.del('sj_hold_del'); }
-  if (view.name === 'settings') scheduleRender();
+  scheduleRender(); // الإعدادات وشريط التنبيه في أعلى السجل
 };
 if (LS.get('sj_hold_del')) portal.holdDeletes = true;
 store.onChange = () => {
