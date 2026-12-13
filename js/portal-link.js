@@ -53,6 +53,10 @@ async function fb() {
 }
 
 const linkCfg = () => store.state.settings.main?.portal || null;
+// كلمة مرور البوابة المحفوظة (اختياري) لدخول كل الأجهزة تلقائياً.
+// تُحفظ في إعدادات حساب المعلم الخاصة في سجل الدرجات (لا يقرؤها غيره بحسب قواعد الحماية)، بترميز بسيط وليس تشفيراً.
+export const packPw = pw => btoa(unescape(encodeURIComponent('sj:' + pw)));
+const unpackPw = v => { try { const t = decodeURIComponent(escape(atob(v))); return t.startsWith('sj:') ? t.slice(3) : ''; } catch (e) { return ''; } };
 
 // صفوف الفصل الحالي بترتيبها في السجل، مع أسماء لا تتكرر في البوابة
 function currentClasses() {
@@ -77,7 +81,10 @@ export const portal = {
   error: '',
   lastSync: 0,
   report: { classes: 0, students: 0, activities: 0 },
-  pendingDeletes: [],  // طلاب حُذفوا من السجل وينتظرون تأكيد الحذف من البوابة (عند حذف عدد كبير دفعة واحدة)
+  pendingDeletes: [],
+  authKnown: false,    // عرفنا حالة الدخول للبوابة على هذا الجهاز
+  autoBusy: false,     // محاولة دخول تلقائي جارية
+  autoError: '',       // سبب فشل الدخول التلقائي (مثلاً تغيّرت كلمة المرور)  // طلاب حُذفوا من السجل وينتظرون تأكيد الحذف من البوابة (عند حذف عدد كبير دفعة واحدة)
   _allowDelete: false,
   holdDeletes: false,  // بعد استرجاع نسخة في السجل: لا يُحذف أي طالب من البوابة إلا بتأكيد المعلم
   onChange: () => { },
@@ -92,7 +99,8 @@ export const portal = {
       authM.onAuthStateChanged(auth, u => {
         this._stop();
         this.user = u ? u.email : null;
-        if (u) this._watch(); else { this.ready = false; this.emit(); }
+        this.authKnown = true;
+        if (u) { this.autoError = ''; this._watch(); } else { this.ready = false; this.emit(); this.autoLogin(); }
       });
     })().catch(e => { console.error(e); this._init = null; });
     return this._init;
@@ -107,6 +115,27 @@ export const portal = {
     on('activities', d => ({ id: d.id, ...d.data() }));
     on('grades', d => ({ id: d.id, scores: d.data().scores || {}, status: d.data().status || {} }));
     this._unsubs.push(fsM.onSnapshot(fsM.doc(db, 'config', 'classes'), s => { this.data.classes = s.exists() ? (s.data().list || []) : []; done(); }, fail));
+  },
+
+  // دخول تلقائي على هذا الجهاز بكلمة المرور المحفوظة في إعدادات الحساب (مرة واحدة لكل كلمة مرور)
+  async autoLogin() {
+    const cfg = linkCfg();
+    if (!cfg?.email || !cfg.pw || this.user || this.autoBusy || !this.authKnown) return;
+    if (this._autoTried === cfg.pw) return;
+    this._autoTried = cfg.pw;
+    this.autoBusy = true; this.emit();
+    try { await this.login(cfg.email, unpackPw(cfg.pw)); }
+    catch (e) { this.autoError = /invalid-credential|wrong-password|user-not-found/.test(e.code || '') ? 'تغيّرت كلمة مرور البوابة. ادخل من جديد' : errText(e); }
+    finally { this.autoBusy = false; this.emit(); }
+  },
+  // ما يحتاج انتباه المعلم في أعلى السجل (أو null)
+  attention() {
+    const cfg = linkCfg();
+    if (!cfg?.email || store.mode !== 'cloud' || !store.ready || !this.authKnown || this.autoBusy) return null;
+    if (!this.user) return { kind: 'login', text: this.autoError ? `النشر في بوابة الدرجات متوقف على هذا الجهاز: ${this.autoError}` : 'النشر في بوابة الدرجات متوقف على هذا الجهاز لأنه لم يسجّل الدخول للبوابة.' };
+    if (this.status === 'error') return { kind: 'error', text: 'تعذّر النشر في بوابة الدرجات: ' + this.error };
+    if (this.pendingDeletes.length) return { kind: 'deletes', text: `${this.pendingDeletes.length} طالباً في البوابة ينتظرون تأكيد الحذف.` };
+    return null;
   },
 
   async login(email, password) {
@@ -313,6 +342,6 @@ export const portal = {
 export function portalOnStoreChange() {
   const cfg = linkCfg();
   if (!cfg?.email) return;
-  portal.init();
+  portal.init().then(() => portal.autoLogin());
   portal.schedule();
 }
