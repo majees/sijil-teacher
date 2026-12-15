@@ -6,14 +6,7 @@ import {
   confirmBox, formBox, loadLib, sha256, resizeImage, hpush, hreplace, hback, LS, SS
 } from './util.js';
 import { pdfHeader, makePdf, makeXlsx, fileReady, withBusy } from './exports.js';
-import * as SC from './school.js';
-import { pairId } from './store.js';
-
-// ============ وضع المدرسة ============
-// SCH: السجل مربوط بالمدرسة (طلاب ومواد يديرها مدير النظام) — ADMIN: مدير النظام
-const SCH = () => store.schoolMode();
-const ADMIN = () => store.isAdmin();
-const PORTAL_URL = 'https://majees.github.io/grades/';
+import { portal, portalOnStoreChange, packPw } from './portal-link.js';
 
 // ============ ثوابت ============
 const ATT = {
@@ -224,10 +217,6 @@ function render() {
   }
   if (phase === 'welcome') { app.innerHTML = vWelcome(); return; }
   if (phase === 'auth') { app.innerHTML = vAuth(); return; }
-  if (store.mode === 'cloud') {
-    if (store.staffMissing) { app.innerHTML = vNoStaff(); return; }
-    const lr = store.lockReason(); if (lr) { app.innerHTML = vLocked(lr); return; }
-  }
   ensureSettings();
   // حفظ التركيز والتمرير
   const ae = document.activeElement; const fk = ae?.dataset?.fk;
@@ -241,11 +230,10 @@ function render() {
       case 'settings': html = vSettings(); break;
       case 'risk': html = vRisk(); break;
       case 'bdays': html = vBdays(); break;
-      case 'admin': html = ADMIN() ? vAdmin() : vHome(); break;
       default: html = vHome();
     }
   } catch (e) { console.error(e); html = vHome(); view = { name: 'home' }; }
-  const pb = pubBanner();
+  const pb = portalBanner();
   app.innerHTML = pb ? (html.includes('</header>') ? html.replace('</header>', '</header>' + pb) : pb + html) : html;
   for (const [k, l, t] of scrolls) { const e = $(`[data-keep="${k}"]`); if (e) { e.scrollLeft = l; e.scrollTop = t; } }
   if (fk) {
@@ -258,7 +246,7 @@ function render() {
 
 let settingsChecked = false;
 function ensureSettings() {
-  if (settingsChecked || store.raw.settings.main) return;
+  if (settingsChecked || store.state.settings.main) return;
   if (store.mode === 'cloud' && !store.serverSettings) return; // ننتظر الخادم حتى لا نستبدل إعدادات موجودة
   settingsChecked = true;
   store.patch('settings', 'main', defaultSettings());
@@ -295,45 +283,20 @@ function vWelcome() {
   <button class="btn block" data-a="demo">ابدأ الوضع التجريبي</button>
   <p class="center muted small" style="margin-top:18px">لتفعيل المزامنة اللحظية: ضع بيانات مشروعك في الملف <b dir="ltr">js/config.js</b></p></div>`;
 }
-let authTab = 'login';   // login | boot (إعداد النظام لأول مرة)
-let schoolKnown = null;  // هل أُعدّ النظام؟
+let authTab = 'login';
 function vAuth() {
-  const boot = authTab === 'boot';
-  const sname = store.school.meta?.name || '';
-  return `<div class="auth"><img class="logo" src="icons/icon-192.png" alt=""><h2>سجل الدرجات</h2>
-  ${sname ? `<p class="center" style="margin:-6px 0 4px;font-weight:700">${h(sname)}</p>` : ''}
-  <p class="center muted" style="margin-top:0">${boot ? 'إعداد النظام لأول مرة: إنشاء حساب مدير النظام' : 'تسجيل الدخول'}</p>
+  const reg = authTab === 'reg';
+  return `<div class="auth"><img class="logo" src="icons/icon-192.png" alt=""><h2>سجل المعلم</h2>
+  <p class="center muted" style="margin-top:0">${reg ? 'إنشاء حساب جديد' : 'تسجيل الدخول'}</p>
   <form id="authf" onsubmit="return false">
-    ${boot ? `<div class="field"><label>اسم المدرسة</label><input id="as" value="مدرسة ضرار بن الخطاب للبنين" required></div>
-      <div class="field"><label>اسمك (يظهر للمعلمين وفي التقارير)</label><input id="an" required></div>` : ''}
-    <div class="field"><label>اسم المستخدم (بالإنجليزية)</label><input id="au" autocomplete="username" dir="ltr" placeholder="mohammed" autocapitalize="none" required></div>
-    <div class="field"><label>كلمة المرور</label><input id="ap" type="password" autocomplete="${boot ? 'new-password' : 'current-password'}" dir="ltr" required>
-    ${boot ? '<div class="hint">6 أحرف أو أرقام على الأقل</div>' : ''}</div>
-    ${boot ? '<div class="field"><label>تأكيد كلمة المرور</label><input id="ap2" type="password" dir="ltr" required></div>' : ''}
-    <button class="btn block" type="submit" id="authbtn">${boot ? 'إنشاء حساب مدير النظام' : 'دخول'}</button>
+    <div class="field"><label>اسم المستخدم (بالإنجليزية)</label><input id="au" autocomplete="username" dir="ltr" placeholder="mohammed" required></div>
+    <div class="field"><label>رمز الدخول</label><input id="ap" type="password" autocomplete="${reg ? 'new-password' : 'current-password'}" dir="ltr" required>
+    ${reg ? '<div class="hint">6 أحرف أو أرقام على الأقل</div>' : ''}</div>
+    ${reg ? '<div class="field"><label>تأكيد رمز الدخول</label><input id="ap2" type="password" dir="ltr" required></div>' : ''}
+    <button class="btn block" type="submit" id="authbtn">${reg ? 'إنشاء الحساب' : 'دخول'}</button>
   </form>
-  ${boot ? '' : '<p class="center muted small" style="margin-top:12px">يُنشئ مدير النظام حسابات المعلمين. نسيت كلمة المرور؟ راجع مدير النظام.</p>'}
+  <button class="btn ghost block" style="margin-top:8px" data-a="auth-tab">${reg ? 'لدي حساب — تسجيل الدخول' : 'ليس لديك حساب؟ إنشاء حساب جديد'}</button>
   <div id="autherr" class="center small" style="color:var(--a);min-height:1.5em;margin-top:6px"></div></div>`;
-}
-function vNoStaff() {
-  return `<div class="auth"><img class="logo" src="icons/icon-192.png" alt=""><h2>الحساب غير مفعّل</h2>
-  <p class="center muted">هذا الدخول غير مربوط بأي معلم في النظام، أو حُذف الحساب. ${store.lastError ? 'تأكد أيضاً من نشر قواعد الحماية في Firebase.' : ''}<br>راجع مدير النظام.</p>
-  <button class="btn sec block" data-a="logout-now">تسجيل الخروج</button></div>`;
-}
-function vLocked(reason) {
-  const m = store.me || {};
-  const until = m.until?.toDate ? m.until.toDate() : null;
-  return `<div class="auth"><div style="font-size:3.2rem;text-align:center">🔒</div><h2>${reason === 'expired' ? 'انتهت مدة الدخول' : 'الحساب موقوف'}</h2>
-  <p class="center muted">${reason === 'expired' ? `انتهت صلاحية دخولك${until ? ` في ${fmtD(ymd(until))}` : ''}.` : 'أوقف مدير النظام هذا الحساب.'}<br>
-  تُفتح صلاحياتك عندما يمددها مدير النظام، ويتحدّث السجل وحده عندها.<br>بياناتك محفوظة ولا تُحذف.</p>
-  <p class="center" style="font-weight:700">${h(m.name || store.username)}</p>
-  <button class="btn sec block" data-a="logout-now">تسجيل الخروج</button></div>`;
-}
-// شريط في أعلى السجل عند تعذّر النشر في البوابة
-function pubBanner() {
-  const P = SC.publisher;
-  if (!SCH() || P.status !== 'error') return '';
-  return `<div class="plink-banner" role="status"><span class="plink-ic">⚠️</span><div class="grow small">تعذّر نشر الدرجات في بوابة الدرجات: ${h(P.error)}</div><button class="btn sm sec" data-a="pub-now">إعادة المحاولة</button></div>`;
 }
 
 // ---------- الشاشة الرئيسية: سجل الصف (على نمط التطبيق الأصلي) ----------
@@ -356,8 +319,7 @@ function noteCounts(cid) {
 function nameCell(s, i, nc, extra = '') {
   const n = nc[s.id];
   const hands = n ? ptsChip(n.pts) : '';
-  const camOk = !SCH() || ADMIN();
-  return `<div class="nc"><button class="avb" data-a="${camOk ? 'cam' : 'st-open'}" data-sid="${s.id}" aria-label="${camOk ? 'تصوير' : 'فتح'} ${h(s.name)}">${avatar(s)}${photoOf(s.id) || !camOk ? '' : '<span class="camdot">📷</span>'}</button>
+  return `<div class="nc"><button class="avb" data-a="cam" data-sid="${s.id}" aria-label="تصوير ${h(s.name)}">${avatar(s)}${photoOf(s.id) ? '' : '<span class="camdot">📷</span>'}</button>
     <div class="nmt" data-a="st-open" data-sid="${s.id}"><div class="sn">${i + 1}. ${h(s.name)}</div><div class="sm">${hands}${extra}</div></div></div>`;
 }
 function vHome() {
@@ -369,14 +331,13 @@ function vHome() {
   const bd = upcomingBdays(); const riskN = classesNow().reduce((n, x) => n + riskOfClass(x).length, 0);
   const badge = n => n ? `<span class="badge">${n}</span>` : '';
   const head = `<header class="top">
-    <h1>${SCH() ? 'سجل الدرجات' : 'سجل المعلم'}<span class="sub">${syncBadge()}</span></h1>
+    <h1>سجل المعلم<span class="sub">${syncBadge()}</span></h1>
     <button class="icon-btn" data-a="go" data-v="bdays" aria-label="أعياد الميلاد"><span class="emo">🎂</span>${badge(bd.length)}</button>
     <button class="icon-btn" data-a="go" data-v="risk" aria-label="طلاب يحتاجون متابعة"><span class="emo">⚠️</span>${badge(riskN)}</button>
-    ${SCH() ? (ADMIN() ? `<button class="icon-btn" data-a="go" data-v="admin" aria-label="إدارة المدرسة"><span class="emo">🏫</span></button>` : '')
-      : c ? `<button class="icon-btn" data-a="st-add" aria-label="إضافة طالب">${icon('userplus')}</button>` : ''}
+    ${c ? `<button class="icon-btn" data-a="st-add" aria-label="إضافة طالب">${icon('userplus')}</button>` : ''}
     <button class="icon-btn" data-a="go" data-v="settings" aria-label="الإعدادات">${icon('gear')}</button></header>`;
   const bar = `<div class="classbar">
-    <button class="term-btn" ${SCH() ? '' : 'data-a="term-pick"'}>${h(curTerm()?.name?.replace('الفصل الدراسي', 'الفصل') || 'اختر الفصل')}</button>
+    <button class="term-btn" data-a="term-pick">${h(curTerm()?.name?.replace('الفصل الدراسي', 'الفصل') || 'اختر الفصل')}</button>
     <div class="cls-wrap"><button class="cls-btn" data-a="class-pick">${c ? h(c.name) : 'اختر صفاً'} <span class="caret">▾</span></button>
       <div class="cls-count">${c ? `(${c.students.length} طالب)` : ''}</div></div>
     ${c ? `<div class="pk-grp"><button data-a="picker" aria-label="اختيار طالب عشوائي">🎲</button><button data-a="class-tools" aria-label="خيارات الصف">${icon('more')}</button></div>` : ''}
@@ -386,21 +347,17 @@ function vHome() {
   const strip = bdc.length ? `<div class="strip bday" data-a="go" data-v="bdays">🎂 ${bdc.slice(0, 2).map(x => `${h(x.s.name)} <b>${daysText(x.nb.days)}</b>`).join(' · ')}${bdc.length > 2 ? ` · +${bdc.length - 2}` : ''}</div>` : '';
   let body;
   if (!curTerm()) body = empty('📅', 'أنشئ سنة وفصلاً دراسياً من الإعدادات أولاً.', '<button class="btn" data-a="go" data-v="settings">الإعدادات</button>');
-  else if (!c && SCH()) body = empty('🏫', ADMIN() ? 'لم تُسند إليك صفوف بعد.<br>أنشئ الصفوف والمواد والطلاب، ثم أسند الصفوف للمعلمين (ولنفسك إن كنت تدرّس) من إدارة المدرسة.' : 'لم يُسند إليك مدير النظام أي صف بعد.',
-    ADMIN() ? '<button class="btn" data-a="go" data-v="admin">🏫 إدارة المدرسة</button>' : '');
   else if (!c) body = empty('🏫', 'لا توجد صفوف في هذا الفصل الدراسي بعد.', '<button class="btn" data-a="class-add">إنشاء أول صف</button>');
   else if (tab === 'grades') body = gradeGrid(c);
   else if (tab === 'students') body = tabStudents(c);
   else body = attGrid(c);
-  let fab = c ? { att: ['att-add-day', 'رصد حضور يوم'], grades: ['act-add', 'نشاط أو اختبار جديد'], students: ['st-add', 'إضافة طالب'] }[tab] : null;
-  if (SCH() && (tab === 'students' || (tab === 'grades' && gradeKind() === 'ca'))) fab = null;
+  const fab = c ? { att: ['att-add-day', 'رصد حضور يوم'], grades: ['act-add', 'نشاط أو اختبار جديد'], students: ['st-add', 'إضافة طالب'] }[tab] : null;
   const tabs = [['att', 'الحضور', 'check'], ['grades', 'الدرجات', 'clipboard'], ['students', 'الطلاب', 'users']];
   return `<div class="screen">${head}${bar}${err}${strip}<main class="main">${body}</main>
     ${fab ? `<button class="fab" data-a="${fab[0]}" aria-label="${fab[1]}">${icon('plus', 30)}</button>` : ''}
     <nav class="tabs"><div class="in">${tabs.map(([k, l, i]) => `<button class="${tab === k ? 'on' : ''}" data-a="tab" data-t="${k}"><span class="ti">${icon(i, 24)}</span><span>${l}</span></button>`).join('')}</div></nav></div>`;
 }
-const noStudents = () => SCH() ? empty('👨‍🎓', 'لا يوجد طلاب في هذا الصف بعد.<br>' + (ADMIN() ? 'أضف الطلاب من إدارة المدرسة.' : 'يُدخل مدير النظام أسماء الطلاب.'), ADMIN() ? '<button class="btn" data-a="adm-cls-open">🏫 طلاب هذا الصف</button>' : '')
-  : empty('👨‍🎓', 'لا يوجد طلاب في هذا الصف بعد.<br>استورد الأسماء من Excel أو بالنسخ واللصق.', '<button class="btn" data-a="st-import">📥 استيراد الطلاب</button>');
+const noStudents = () => empty('👨‍🎓', 'لا يوجد طلاب في هذا الصف بعد.<br>استورد الأسماء من Excel أو بالنسخ واللصق.', '<button class="btn" data-a="st-import">📥 استيراد الطلاب</button>');
 
 // جدول الحضور: الأيام أعمدة (الأحدث أولاً) والضغط على الخانة يغيّر الحالة
 function attGrid(c) {
@@ -420,42 +377,30 @@ function attGrid(c) {
 }
 
 // جدول الدرجات: الأنشطة أعمدة، والخانة ملونة حسب النسبة
-// في وضع المدرسة: تبويب «التقويم المستمر» (أنشطة يحددها مدير النظام + المجموع) وتبويب «الأنشطة الإضافية» (يضيفها المعلم)
-const gradeKind = () => view.gk === 'ex' ? 'ex' : 'ca';
-const actsOfKind = (cid, kind) => actsOf(cid).filter(a => SCH() ? (kind === 'ca' ? a.kind === 'ca' : a.kind !== 'ca') : true);
 function gradeGrid(c) {
   if (!c.students.length) return noStudents();
-  const kind = gradeKind();
-  const sub = SCH() ? `<div class="seg-tabs gk"><button class="${kind === 'ca' ? 'on' : ''}" data-a="gk" data-k="ca">التقويم المستمر</button><button class="${kind === 'ex' ? 'on' : ''}" data-a="gk" data-k="ex">الأنشطة الإضافية</button></div>` : '';
-  const acts = actsOfKind(c.id, kind);
-  if (!acts.length) return sub + (SCH() && kind === 'ca'
-    ? empty('📋', 'لم يحدد مدير النظام أنشطة التقويم المستمر لهذه المادة بعد.')
-    : empty('📝', 'لا توجد أنشطة أو اختبارات بعد.<br>اضغط <b>+</b> لإضافة نشاط ثم ارصد الدرجات.'));
+  const acts = actsOf(c.id);
+  if (!acts.length) return empty('📝', 'لا توجد أنشطة أو اختبارات بعد.<br>اضغط <b>+</b> لإضافة نشاط ثم ارصد الدرجات.');
   const nc = noteCounts(c.id);
-  const isCA = SCH() && kind === 'ca';
-  const caMax = acts.reduce((n, a) => n + (Number(a.max) || 0), 0);
-  return sub + `<div class="gwrap" data-keep="gr-${c.id}-${kind}"><table class="sheet"><thead><tr>
+  return `<div class="gwrap" data-keep="gr-${c.id}"><table class="sheet"><thead><tr>
     <th class="nm hd"><div class="hd-in"><span>الطالب</span><button class="btn sm ghost" data-a="grades-export">📄 تصدير</button></div></th>
-    ${acts.map(a => `<th class="colh act" data-a="act-open" data-aid="${a.id}"><b class="an">${h(a.name)}</b><span class="m">${fmtN(Number(a.max))} درجات</span><span class="dn">${isCA ? '🔒' : a.date ? fmtD(a.date).slice(0, 5) : ''}</span></th>`).join('')}
-    ${isCA ? `<th class="colh tot-h"><b class="an">المجموع</b><span class="m">من ${fmtN(caMax)}</span></th>` : ''}
+    ${acts.map(a => `<th class="colh act" data-a="act-open" data-aid="${a.id}"><b class="an">${h(a.name)}</b><span class="m">${fmtN(Number(a.max))} درجات</span><span class="dn">${a.date ? fmtD(a.date).slice(0, 5) : ''}</span></th>`).join('')}
     </tr></thead><tbody>${c.students.map((s, i) => {
       const t = totalOf(acts, s.id);
-      const extra = isCA ? '' : t.graded ? `<span class="tot">${fmtN(t.sum)}/${fmtN(t.mx)}</span>${t.pct == null ? '' : `<span class="pct ${pctClass(t.pct)}">${fmtN(t.pct)}%</span>`}` : '<span class="tot">لم يُرصد بعد</span>';
+      const extra = t.graded ? `<span class="tot">${fmtN(t.sum)}/${fmtN(t.mx)}</span>${t.pct == null ? '' : `<span class="pct ${pctClass(t.pct)}">${fmtN(t.pct)}%</span>`}` : '<span class="tot">لم يُرصد بعد</span>';
       return `<tr><th class="nm">${nameCell(s, i, nc, extra)}</th>${acts.map(a => {
         const g = a.grades[s.id]; let cls = 'none', txt = '—';
         if (g?.s) { cls = 'st-' + g.s; txt = GS[g.s].s; }
         else if (g?.v != null) { const max = Number(a.max) || 0; cls = pctClass(max ? (g.v / max) * 100 : 0) + (Number(g.v) > max ? ' over' : ''); txt = `${fmtN(g.v)} / ${fmtN(max)}`; }
-        return `<td><button class="cellb gr ${cls}" data-a="cell" data-sid="${s.id}" data-aid="${a.id}">${txt}</button></td>`; }).join('')}
-      ${isCA ? `<td><div class="cellb tot-c ${t.graded ? pctClass(caMax ? t.sum / caMax * 100 : 0) : 'none'}">${t.graded ? `<b>${fmtN(t.sum)}</b> / ${fmtN(caMax)}` : '—'}</div></td>` : ''}</tr>`;
+        return `<td><button class="cellb gr ${cls}" data-a="cell" data-sid="${s.id}" data-aid="${a.id}">${txt}</button></td>`; }).join('')}</tr>`;
     }).join('')}</tbody></table></div>`;
 }
 
 // تبويب الطلاب: الإدارة والترتيب والملاحظات السريعة
 function tabStudents(c) {
-  const edit = SCH() ? false : !!view.edit; const nc = noteCounts(c.id);
+  const edit = !!view.edit; const nc = noteCounts(c.id);
   const bdays = new Map(upcomingBdays().map(x => [x.s.id, x.nb]));
-  const tb = SCH() ? (ADMIN() ? `<div class="toolbar"><button class="btn sm sec" data-a="adm-cls-open">🏫 إدارة طلاب الصف وصورهم</button></div>`
-      : `<p class="small muted" style="margin:0 4px 10px">أسماء الطلاب وصورهم يُدخلها مدير النظام.</p>`) : `<div class="toolbar">
+  const tb = `<div class="toolbar">
     <button class="btn sm sec" data-a="st-import">📥 استيراد</button>
     <button class="btn sm ${edit ? '' : 'sec'}" data-a="st-edit-mode">${icon('sort', 18)} ${edit ? 'تم' : 'ترتيب وتعديل'}</button>
     ${edit ? '<button class="btn sm sec" data-a="st-sort-az">ترتيب أبجدي</button>' : ''}</div>`;
@@ -464,7 +409,7 @@ function tabStudents(c) {
     const n = nc[s.id]; const bd = bdays.get(s.id);
     const meta = [bd ? `<span class="pill bd">🎂 ${daysText(bd.days)}</span>` : '', n ? ptsChip(n.pts, true) : '', n?.pos ? `<span class="pill pos">👍 ${n.pos}</span>` : '', n?.imp ? `<span class="pill imp">✋ ${n.imp}</span>` : ''].join('');
     return `<div class="item"><span class="idx">${i + 1}</span>
-      ${!SCH() || ADMIN() ? `<button class="avb" data-a="cam" data-sid="${s.id}" aria-label="تصوير">${avatar(s)}${photoOf(s.id) ? '' : '<span class="camdot">📷</span>'}</button>` : avatar(s)}
+      <button class="avb" data-a="cam" data-sid="${s.id}" aria-label="تصوير">${avatar(s)}${photoOf(s.id) ? '' : '<span class="camdot">📷</span>'}</button>
       <div class="grow" ${edit ? '' : `data-a="st-open" data-sid="${s.id}" style="cursor:pointer"`}><div class="name wrapname">${h(s.name)}</div>${meta ? `<div class="row wrap" style="gap:4px;margin-top:2px">${meta}</div>` : ''}</div>
       ${edit ? `<button class="mini-btn" data-a="st-up" data-sid="${s.id}" ${i === 0 ? 'disabled style="opacity:.3"' : ''} aria-label="أعلى">${icon('up', 18)}</button>
         <button class="mini-btn" data-a="st-down" data-sid="${s.id}" ${i === c.students.length - 1 ? 'disabled style="opacity:.3"' : ''} aria-label="أسفل">${icon('down', 18)}</button>
@@ -479,13 +424,10 @@ function tabStudents(c) {
 // ---------- الرصد السريع لنشاط ----------
 function vAct() {
   const c = getClass(view.cid); const a = getAct(view.aid);
-  // نشاط أُنشئ للتو ولم يصل بعد من قاعدة البيانات: ننتظره قليلاً
-  if (c && !a && view.wait && Date.now() - view.wait < 4000) { setTimeout(scheduleRender, 150); return top({ title: '…', back: true }) + '<div class="spinner"></div>'; }
-  if (!c || !a) { view = { name: 'home', id: view.cid, tab: 'grades', gk: view.gk }; return vHome(); }
+  if (!c || !a) { view = { name: 'home', id: view.cid, tab: 'grades' }; return vHome(); }
   const st = actStats(a, c.students); const max = Number(a.max) || 0;
-  const locked = SCH() && a.kind === 'ca';
-  return top({ title: a.name, sub: `من ${fmtN(max)}${a.date ? ' · ' + fmtD(a.date) : ''}${locked ? ' · تقويم مستمر 🔒' : ''} · ${c.name}`, back: true,
-    right: locked ? '' : `<button class="icon-btn" data-a="act-menu" aria-label="خيارات">${icon('more')}</button>` }) +
+  return top({ title: a.name, sub: `من ${fmtN(max)}${a.date ? ' · ' + fmtD(a.date) : ''} · ${c.name}`, back: true,
+    right: `<button class="icon-btn" data-a="act-menu" aria-label="خيارات">${icon('more')}</button>` }) +
   `<div class="page"><div class="card"><div class="stats">
     <div class="stat"><b>${st.avg == null ? '—' : fmtN(st.avg)}</b><span>المتوسط</span></div>
     <div class="stat"><b>${st.max == null ? '—' : fmtN(st.max)}</b><span>الأعلى</span></div>
@@ -512,11 +454,10 @@ function vStudent() {
   const acts = actsOf(c.id); const tot = totalOf(acts, s.id); const att = attStats(c.id).get(s.id);
   const nb = nextBday(s.birth); const notes = notesOf(c.id, s.id); const T = { pos: tplItems('pos'), imp: tplItems('imp') };
   const myPts = notes.reduce((n, x) => n + signedPts(x), 0);
-  const canEdit = !SCH() || ADMIN();
-  return top({ title: s.name, sub: c.name, back: true, right: canEdit ? `<button class="icon-btn" data-a="${SCH() ? 'adm-st-edit' : 'st-edit'}" data-sid="${s.id}" aria-label="تعديل">${icon('edit')}</button>` : '' }) +
+  return top({ title: s.name, sub: c.name, back: true, right: `<button class="icon-btn" data-a="st-edit" data-sid="${s.id}" aria-label="تعديل">${icon('edit')}</button>` }) +
   `<div class="page">
     <div class="card"><div class="profile-head">
-      ${canEdit ? `<button data-a="photo" aria-label="تغيير الصورة" style="position:relative">${avatar(s, 'lg')}<span style="position:absolute;bottom:-2px;left:-2px;background:var(--card);border-radius:50%;width:28px;height:28px;display:grid;place-items:center;box-shadow:var(--sh)">📷</span></button>` : avatar(s, 'lg')}
+      <button data-a="photo" aria-label="تغيير الصورة" style="position:relative">${avatar(s, 'lg')}<span style="position:absolute;bottom:-2px;left:-2px;background:var(--card);border-radius:50%;width:28px;height:28px;display:grid;place-items:center;box-shadow:var(--sh)">📷</span></button>
       <div class="grow"><dl class="kv">
         <dt>تاريخ الميلاد</dt><dd>${s.birth ? `${fmtD(s.birth)} <span class="muted small">(${ageOf(s.birth)} سنة)</span>` : '<span class="muted">—</span>'}</dd>
         ${nb ? `<dt>عيد الميلاد</dt><dd>${daysText(nb.days)}</dd>` : ''}
@@ -543,8 +484,6 @@ function vStudent() {
       ${s.phone ? `<button class="mini-btn wa" data-a="note-wa" data-nid="${n.id}" aria-label="إرسال لولي الأمر">${icon('wa', 16)}</button>` : ''}
       <button class="mini-btn" data-a="note-del" data-nid="${n.id}" aria-label="حذف">${icon('trash', 16)}</button></div>`).join('')}</div>` : ''}
 
-    ${SCH() && acts.some(a => a.kind === 'ca') ? (() => { const ca = acts.filter(a => a.kind === 'ca'); const t = totalOf(ca, s.id); const mx = ca.reduce((n, a) => n + (Number(a.max) || 0), 0);
-      return `<div class="card row" style="justify-content:space-between"><b>مجموع التقويم المستمر</b><span class="pts big zero">${fmtN(t.sum)} / ${fmtN(mx)}</span></div>`; })() : ''}
     ${acts.length ? `<div class="sec-title"><span>الدرجات</span></div><div class="card tight list">${acts.map(a => { const v = cellView(a.grades[s.id]);
       return `<div class="item click" data-a="cell" data-sid="${s.id}" data-aid="${a.id}"><div class="grow">${h(a.name)} <span class="muted tiny">${a.date ? fmtD(a.date) : ''}</span></div><b class="${v.c}">${h(v.t) || '—'}</b><span class="muted small">/ ${fmtN(Number(a.max))}</span></div>`; }).join('')}</div>` : ''}
 
@@ -592,11 +531,11 @@ function vSettings() {
     <button class="item click" style="width:100%;color:var(--pr-d);font-weight:700" data-a="tpl-add" data-type="${type}">${icon('plus', 18)} إضافة ملاحظة ${type === 'pos' ? 'إيجابية' : 'تحتاج تحسين'}</button></div>`;
   const anyClass = (y, tid) => Object.values(store.state.classes).some(c => c.y === y && (!tid || c.t === tid));
   return top({ title: 'الإعدادات', back: true }) + `<div class="page settings">
-  ${SCH() ? accountSection() : `<div class="sec-title">بيانات المعلم</div><div class="card">${fld('اسم المعلم', 'teacher.name', t.name)}${fld('المدرسة', 'teacher.school', t.school)}${fld('المادة', 'teacher.subject', t.subject)}
-    <div class="muted small">تظهر في رأس ملفات PDF وفي رسائل أولياء الأمور.</div></div>`}
+  <div class="sec-title">بيانات المعلم</div><div class="card">${fld('اسم المعلم', 'teacher.name', t.name)}${fld('المدرسة', 'teacher.school', t.school)}${fld('المادة', 'teacher.subject', t.subject)}
+    <div class="muted small">تظهر في رأس ملفات PDF وفي رسائل أولياء الأمور.</div></div>
 
-  ${SCH() ? '' : `<div class="sec-title"><span>السنوات والفصول الدراسية</span><button class="btn sm sec" data-a="year-add">${icon('plus', 16)} سنة</button></div>`}
-  ${(SCH() ? [] : s.years || []).map(y => `<div class="card tight list"><div class="item" style="background:var(--pr-xl)"><b class="grow">العام ${h(y.name)}</b>
+  <div class="sec-title"><span>السنوات والفصول الدراسية</span><button class="btn sm sec" data-a="year-add">${icon('plus', 16)} سنة</button></div>
+  ${(s.years || []).map(y => `<div class="card tight list"><div class="item" style="background:var(--pr-xl)"><b class="grow">العام ${h(y.name)}</b>
      <button class="mini-btn" data-a="year-rename" data-y="${y.id}" aria-label="تعديل">${icon('edit', 16)}</button>
      <button class="mini-btn" data-a="year-del" data-y="${y.id}" aria-label="حذف" ${anyClass(y.id) ? 'style="opacity:.35"' : ''}>${icon('trash', 16)}</button></div>
      ${(y.terms || []).map(tm => { const cur = s.cur?.y === y.id && s.cur?.t === tm.id; return `<div class="item"><div class="grow">${h(tm.name)} ${cur ? '<span class="pill p">الحالي</span>' : ''}</div>
@@ -626,330 +565,87 @@ function vSettings() {
     ${s.pin?.hash ? `<div class="field" style="margin:12px 0 0"><label>القفل بعد الخروج من التطبيق بـ</label><select class="inp" data-ch="set" data-k="lockMin" data-num="1">
       ${[[0, 'فوراً'], [1, 'دقيقة'], [5, '5 دقائق'], [15, '15 دقيقة'], [60, 'ساعة']].map(([v, l]) => `<option value="${v}" ${Number(s.lockMin ?? 5) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}</div>
 
-  ${SCH() ? publishSection() : ''}
+  ${portalSection()}
 
   <div class="sec-title" id="sec-backup">النسخ الاحتياطي</div>${backupSection()}
 
-  ${SCH() ? '' : `<div class="sec-title" style="color:var(--a)">البدء من جديد</div><div class="card" style="border:1.5px solid var(--a)">
+  <div class="sec-title" style="color:var(--a)">البدء من جديد</div><div class="card" style="border:1.5px solid var(--a)">
     <p class="small" style="margin-top:0">عند الانتقال إلى مدرسة أخرى: يحذف <b>جميع</b> الصفوف والطلاب والحضور والدرجات والملاحظات والصور والإعدادات، ويبقى حسابك والنسخ الاحتياطية كما هي. تُحفظ نسخة تلقائياً قبل الحذف، فتستطيع التراجع من قسم النسخ الاحتياطي.</p>
-    <div class="row"><button class="btn sec grow" data-a="cbk-save">☁️ حفظ نسخة أولاً</button><button class="btn danger grow" data-a="wipe-all">${icon('trash', 18)} حذف جميع البيانات</button></div></div>`}
+    <div class="row"><button class="btn sec grow" data-a="cbk-save">☁️ حفظ نسخة أولاً</button><button class="btn danger grow" data-a="wipe-all">${icon('trash', 18)} حذف جميع البيانات</button></div></div>
 
   <div class="sec-title">الحساب والتطبيق</div><div class="card">
     <div class="row"><div class="grow"><b>${store.mode === 'demo' ? 'الوضع التجريبي' : h(store.username)}</b><div class="small">${syncBadge()}</div></div>
     <button class="btn sm sec" data-a="logout">${store.mode === 'demo' ? 'خروج' : 'تسجيل الخروج'}</button></div>
     <button class="btn sec block" style="margin-top:12px" data-a="install">📲 تثبيت التطبيق على الجوال</button>
-    <p class="muted tiny center" style="margin:10px 0 0">سجل الدرجات · الإصدار 2.0</p></div>
+    <p class="muted tiny center" style="margin:10px 0 0">سجل المعلم · الإصدار 1.0</p></div>
   </div>`;
 }
 
-// ---------- الحساب والنشر (وضع المدرسة) ----------
-function untilText(m) {
-  if (m.role === 'admin') return 'مدير النظام — بلا انتهاء';
-  const u = m.until?.toDate ? m.until.toDate() : null;
-  if (!u) return 'الدخول مفتوح بلا تاريخ انتهاء';
-  const days = Math.ceil((u - Date.now()) / 86400000);
-  return `ينتهي الدخول ${fmtD(ymd(u))}${days >= 0 && days <= 14 ? ` (بعد ${days} يوم)` : ''}`;
+// ---------- الربط مع بوابة الدرجات ----------
+const PORTAL_URL = 'https://majees.github.io/grades/';
+// شريط أعلى السجل عندما يتوقف النشر في البوابة على هذا الجهاز
+function portalBanner() {
+  const at = portal.attention(); if (!at) return '';
+  const btn = at.kind === 'login' ? `<button class="btn sm" data-a="plink-login">🔗 الدخول للبوابة</button>`
+    : at.kind === 'error' ? `<button class="btn sm sec" data-a="plink-sync">إعادة المحاولة</button>`
+    : `<button class="btn sm sec" data-a="go" data-v="settings">مراجعة</button>`;
+  return `<div class="plink-banner" role="status"><span class="plink-ic">⚠️</span><div class="grow small">${h(at.text)}</div>${btn}</div>`;
 }
-function accountSection() {
-  const m = store.me || {}; const cls = classesNow();
-  return `<div class="sec-title">حسابي</div><div class="card">
-    <div class="row"><div class="grow"><b>${h(m.name || '')}</b><div class="small muted" dir="ltr" style="text-align:right">${h(m.username || store.username)}</div></div>
-      <span class="pill ${m.role === 'admin' ? 'p' : ''}">${m.role === 'admin' ? 'مدير النظام' : 'معلم'}</span></div>
-    <div class="small" style="margin-top:8px">⏳ ${untilText(m)}</div>
-    <div class="small muted" style="margin-top:6px">${cls.length ? 'صفوفي: ' + cls.map(c => h(c.name)).join('، ') : 'لا توجد صفوف مسندة'}</div>
-    <div class="small muted" style="margin-top:4px">المدرسة: ${h(S().teacher?.school || '')} · ${h(curTerm()?.name || '')}</div>
-    <div class="row" style="margin-top:12px">${ADMIN() ? '<button class="btn grow" data-a="go" data-v="admin">🏫 إدارة المدرسة</button>' : ''}<button class="btn sec grow" data-a="pw-change">🔑 تغيير كلمة المرور</button></div></div>`;
+function portalStatus() {
+  const P = portal;
+  if (P.status === 'error') return `<span style="color:var(--a)">⚠️ ${h(P.error)}</span>`;
+  if (P.status === 'syncing') return '🔄 جارٍ النشر في البوابة…';
+  if (!P.ready || P.status === 'wait') return '⏳ جارٍ تحميل البيانات…';
+  if (P.status === 'ok') { const d = new Date(P.lastSync); return `✅ البوابة محدّثة (${pad(d.getHours())}:${pad(d.getMinutes())})`; }
+  return '✅ متصل';
 }
-function publishSection() {
-  const P = SC.publisher;
-  const st = P.status === 'error' ? `<span style="color:var(--a)">⚠️ ${h(P.error)}</span>`
-    : P.status === 'syncing' ? '🔄 جارٍ النشر…'
-    : P.status === 'ok' ? (() => { const d = new Date(P.last); return `✅ البوابة محدّثة (${pad(d.getHours())}:${pad(d.getMinutes())})`; })()
-    : '⏳ ينتظر تحميل البيانات';
-  return `<div class="sec-title">بوابة الدرجات</div><div class="card">
-    <p class="small muted" style="margin-top:0">درجات التقويم المستمر ومجموعها، والأنشطة الإضافية، والملاحظات السريعة (نصاً بلا نقاط) تُنشر تلقائياً في <a href="${PORTAL_URL}" target="_blank" rel="noopener">بوابة الدرجات</a>، في تبويب مادتك. يطّلع عليها الطالب وولي الأمر بالرقم السري نفسه لكل المواد. الحضور والغياب لا يُنشر.</p>
-    <div class="row"><div class="grow small">${st}</div><button class="btn sm sec" data-a="pub-now">نشر الآن</button></div></div>`;
+function portalSection() {
+  const cfg = S().portal || {}; const P = portal;
+  const head = `<div class="sec-title">النشر في بوابة الدرجات</div>`;
+  const intro = `<p class="small muted" style="margin-top:0">عند الربط تُنشر صفوف الفصل الحالي وطلابها وأنشطتها ودرجاتها وملاحظاتها تلقائياً في <a href="${PORTAL_URL}" target="_blank" rel="noopener">بوابة الدرجات</a>، ويطّلع عليها الطالب وولي الأمر برقمه السري. أي إضافة أو تعديل أو حذف هنا يظهر في البوابة خلال ثوانٍ. الحالات (غائب، متأخر، لا يستحق) تظهر كما هي، والملاحظات تظهر نصاً بلا نقاط.</p>`;
+  if (store.mode === 'demo') return head + `<div class="card">${intro}<div class="muted small">الربط متاح بعد الدخول بحساب (ليس في الوضع التجريبي).</div></div>`;
+  if (!cfg.email || !P.user) {
+    return head + `<div class="card">${intro}
+      ${cfg.email ? `<div class="small" style="margin-bottom:10px">الربط مفعّل بالحساب <b dir="ltr">${h(cfg.email)}</b>. سجّل الدخول للبوابة على هذا الجهاز ليستمر النشر منه.</div>` : ''}
+      <div class="row"><button class="btn grow" data-a="plink-login">🔗 ${cfg.email ? 'الدخول للبوابة على هذا الجهاز' : 'ربط ببوابة الدرجات'}</button>
+      ${cfg.email ? '<button class="btn sm ghost" style="color:var(--a)" data-a="plink-off">إلغاء الربط</button>' : ''}</div></div>`;
+  }
+  const r = P.report || {};
+  return head + `<div class="card">${intro}
+    <div class="row"><div class="grow"><b dir="ltr">${h(P.user)}</b><div class="small">${portalStatus()}</div></div>
+      <button class="btn sm sec" data-a="plink-sync">مزامنة الآن</button><button class="btn sm ghost" style="color:var(--a)" data-a="plink-off">إلغاء الربط</button></div>
+    ${P.status === 'ok' ? `<div class="small muted" style="margin-top:10px">منشور في البوابة: ${r.classes || 0} صفوف · ${r.students || 0} طالباً · ${r.activities || 0} نشاطاً</div>` : ''}
+    ${P.pendingDeletes.length ? `<div class="card tight" style="border:1.5px solid var(--a);margin:12px 0 0;padding:12px">
+      <div class="small"><b>⚠️ ${P.pendingDeletes.length} طالباً في البوابة ليسوا في صفوف الفصل الحالي</b>: ${P.pendingDeletes.slice(0, 6).map(x => h(x.name)).join('، ')}${P.pendingDeletes.length > 6 ? ' …' : ''}</div>
+      <div class="tiny muted" style="margin-top:4px">لم يُحذفوا تلقائياً لأن العدد كبير. احذفهم إذا كنت تقصد ذلك (مثلاً بعد بداية نظيفة أو انتقال إلى فصل جديد).</div>
+      <button class="btn sm danger" style="margin-top:8px" data-a="plink-del">حذفهم من البوابة</button></div>` : ''}
+    <div class="row" style="margin-top:10px;align-items:center"><div class="grow small">${cfg.pw ? '🔑 الدخول التلقائي مفعّل على كل أجهزتك' : '🔑 الدخول التلقائي غير مفعّل: سجّل الدخول للبوابة على كل جهاز مرة واحدة'}</div>
+      ${cfg.pw ? '<button class="btn sm ghost" data-a="plink-forget">إيقافه</button>' : '<button class="btn sm ghost" data-a="plink-login">تفعيله</button>'}</div>
+    <p class="tiny muted" style="margin:10px 0 0">الطالب الجديد يحصل على رقم سري تلقائياً، تجده مع بطاقات الدخول في صفحة المعلم بالبوابة. صفحة المعلم في البوابة للعرض والرسائل فقط؛ كل التعديل من هنا.</p></div>`;
 }
-async function changePassword() {
-  const r = await formBox({ title: 'تغيير كلمة المرور', fields: [
-    { k: 'o', label: 'كلمة المرور الحالية', type: 'password', required: true },
-    { k: 'a', label: 'كلمة المرور الجديدة (6 أحرف على الأقل)', type: 'password', required: true },
-    { k: 'b', label: 'تأكيد كلمة المرور الجديدة', type: 'password', required: true }] });
+async function portalLogin() {
+  const cfg = S().portal || {};
+  const r = await formBox({ title: 'ربط ببوابة الدرجات', submit: 'ربط', fields: [
+    { k: 'email', label: 'بريد المعلم في البوابة', type: 'email', value: cfg.email || '', required: true, placeholder: 'name@example.com' },
+    { k: 'pass', label: 'كلمة مرور البوابة', type: 'password', required: true },
+    { k: 'remember', label: 'الدخول تلقائياً على كل أجهزتي', type: 'check', value: cfg.email ? !!cfg.pw : true }],
+    extra: '<p class="tiny muted">نفس البريد وكلمة المرور اللذين تدخل بهما صفحة المعلم في البوابة. عند اختيار الدخول التلقائي تُحفظ كلمة المرور في إعدادات حسابك الخاصة في السجل، فيدخل كل جهاز تفتح منه السجل للبوابة وحده. من يملك الدخول لحساب السجل يستطيع الوصول إليها.</p>' });
   if (!r) return;
-  if (r.a.length < 6) { toast('كلمة المرور قصيرة', { err: true }); return; }
-  if (r.a !== r.b) { toast('كلمتا المرور غير متطابقتين', { err: true }); return; }
-  try { await store.changePassword(r.o, r.a); toast('تم تغيير كلمة المرور'); }
-  catch (e) { toast(AUTH_ERR[e.code] || 'تعذّر التغيير: ' + (e.code || e.message), { err: true }); }
+  try {
+    toast('جارٍ الربط…', { ms: 1500 });
+    const email = await portal.login(r.email, r.pass);
+    setS({ portal: { email, pw: r.remember ? packPw(r.pass) : DEL } });
+    portal.autoError = '';
+    toast('تم الربط ببوابة الدرجات ✅ يبدأ النشر الآن');
+    portal.schedule(800);
+  } catch (e) {
+    toast(({ 'auth/invalid-credential': 'البريد أو كلمة المرور غير صحيحة', 'auth/wrong-password': 'كلمة المرور غير صحيحة', 'auth/network-request-failed': 'تحقق من اتصال الإنترنت', 'auth/too-many-requests': 'محاولات كثيرة — حاول لاحقاً' })[e.code] || e.message || 'تعذّر الربط', { err: true, ms: 4500 });
+  }
 }
-
-
-// ============ إدارة المدرسة (مدير النظام) ============
-const SD = () => store.school;
-const setupNow = () => SD().setup || { classes: [], subjects: [], term: {} };
-const studentsOfClass = cid => Object.entries(SD().students).map(([id, x]) => ({ id, ...x })).filter(x => x.classId === cid)
-  .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name, 'ar'));
-const staffList = () => Object.entries(SD().staff).map(([id, x]) => ({ id, ...x }))
-  .sort((a, b) => (a.role === 'admin' ? 0 : 1) - (b.role === 'admin' ? 0 : 1) || String(a.name).localeCompare(String(b.name), 'ar'));
-const pairLabel = p => { const [c, x] = p.split('~'); const st = setupNow(); return `${st.classes.find(k => k.id === c)?.name || '?'} ${st.subjects.find(k => k.id === x)?.name || '?'}`; };
-function staffState(m) {
-  if (m.active !== true) return ['off', 'موقوف'];
-  if (m.role !== 'admin' && m.until?.toDate && m.until.toDate() <= new Date()) return ['exp', 'انتهت المدة'];
-  return ['on', 'نشط'];
+async function portalOff() {
+  if (!await confirmBox({ title: 'إلغاء الربط', msg: 'سيتوقف نشر الأنشطة في البوابة من جميع أجهزتك. ما نُشر سابقاً يبقى في البوابة.', ok: 'إلغاء الربط', danger: true })) return;
+  setS({ portal: DEL }); await portal.logout(); toast('تم إلغاء الربط');
 }
-// تنفيذ عملية مع نافذة انتظار ورسالة خطأ واضحة (يُرجع null عند الفشل)
-async function run(label, fn, okMsg) {
-  const m = label ? openModal({ title: label, body: '<div class="spinner" style="margin:20px auto"></div><p class="center muted">يرجى الانتظار…</p>' }) : null;
-  const close = () => m ? new Promise(res => closeModalThen(res)) : Promise.resolve();
-  try { const r = await fn(); await close(); if (okMsg) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg, { ms: 3500 }); return r ?? true; }
-  catch (e) { console.error(e); await close(); toast(AUTH_ERR[e.code] || e.message || 'تعذّرت العملية', { err: true, ms: 4500 }); return null; }
-}
-
-function vAdmin() {
-  const at = view.at || 'classes';
-  if (at === 'classes' && view.cls) return vAdminClass(view.cls);
-  const tabs = [['classes', 'الصفوف والطلاب'], ['subjects', 'المواد والتقويم'], ['staff', 'المعلمون'], ['school', 'المدرسة']];
-  const body = at === 'subjects' ? admSubjects() : at === 'staff' ? admStaff() : at === 'school' ? admSchool() : admClasses();
-  return top({ title: 'إدارة المدرسة', sub: setupNow().school || SD().meta?.name || '', back: true }) +
-    `<div class="page"><div class="seg-tabs adm">${tabs.map(([k, l]) => `<button class="${at === k ? 'on' : ''}" data-a="adm-tab" data-t="${k}">${l}</button>`).join('')}</div>${body}</div>`;
-}
-function admClasses() {
-  const st = setupNow(); const staff = staffList();
-  const rows = st.classes.map((c, i) => {
-    const n = studentsOfClass(c.id).length;
-    const t = staff.filter(m => (m.classes || []).includes(c.id)).length;
-    return `<div class="item click" data-a="adm-cls" data-id="${c.id}"><span class="class-ic">${h(c.name.slice(0, 4))}</span>
-      <div class="grow"><b>${h(c.name)}</b><div class="tiny muted">${n} طالب · ${t} معلم</div></div>
-      <button class="mini-btn" data-a="adm-cls-move" data-id="${c.id}" data-d="-1" ${i === 0 ? 'disabled style="opacity:.3"' : ''} aria-label="أعلى">${icon('up', 16)}</button>
-      <button class="mini-btn" data-a="adm-cls-move" data-id="${c.id}" data-d="1" ${i === st.classes.length - 1 ? 'disabled style="opacity:.3"' : ''} aria-label="أسفل">${icon('down', 16)}</button>
-      <button class="mini-btn" data-a="adm-cls-rename" data-id="${c.id}" aria-label="تعديل">${icon('edit', 16)}</button>
-      <button class="mini-btn" data-a="adm-cls-del" data-id="${c.id}" style="color:var(--a)" aria-label="حذف">${icon('trash', 16)}</button></div>`;
-  }).join('');
-  const total = Object.keys(SD().students).length;
-  return `<p class="small muted">أنشئ صفوف المدرسة، ثم افتح كل صف لإدخال طلابه وصورهم. كل طالب يحصل على رقم سري واحد لكل المواد في البوابة.</p>
-    <div class="card tight list">${rows || '<div class="item muted">لا توجد صفوف بعد</div>'}
-    <button class="item click" style="width:100%;color:var(--pr-d);font-weight:700" data-a="adm-cls-add">${icon('plus', 18)} صف جديد</button></div>
-    ${total ? `<div class="row" style="margin-top:4px"><span class="grow small muted">مجموع الطلاب: ${total}</span><button class="btn sm sec" data-a="adm-cards" data-id="">🖨️ بطاقات الدخول لكل الطلاب</button></div>` : ''}`;
-}
-function vAdminClass(cid) {
-  const c = setupNow().classes.find(x => x.id === cid);
-  if (!c) { view.cls = null; return vAdmin(); }
-  const list = studentsOfClass(cid);
-  const teach = staffList().flatMap(m => (m.pairs || []).filter(p => p.startsWith(cid + '~')).map(p => `${setupNow().subjects.find(x => x.id === p.split('~')[1])?.name || ''}: ${m.name}`));
-  return top({ title: `طلاب الصف ${c.name}`, sub: `${list.length} طالب`, back: true }) + `<div class="page">
-    <div class="toolbar"><button class="btn sm" data-a="adm-st-add">➕ طالب</button><button class="btn sm sec" data-a="adm-st-import">📥 استيراد</button>
-      <button class="btn sm sec" data-a="adm-st-az">🔤 ترتيب أبجدي</button><button class="btn sm sec" data-a="adm-cards" data-id="${cid}">🖨️ بطاقات الدخول</button></div>
-    ${teach.length ? `<p class="tiny muted" style="margin:0 4px 8px">المعلمون: ${teach.map(h).join(' · ')}</p>` : '<p class="tiny muted" style="margin:0 4px 8px">لم يُسند هذا الصف لأي معلم بعد (من تبويب المعلمين).</p>'}
-    ${list.length ? `<div class="card tight list">${list.map((x, i) => `<div class="item"><span class="idx">${i + 1}</span>
-      <button class="avb" data-a="cam" data-sid="${x.id}" aria-label="صورة ${h(x.name)}">${avatar(x)}${photoOf(x.id) ? '' : '<span class="camdot">📷</span>'}</button>
-      <div class="grow"><div class="name wrapname">${h(x.name)}</div><div class="tiny muted">الرقم السري: <b dir="ltr" style="letter-spacing:1px">${h(SD().pins[x.id]?.pin || '—')}</b></div></div>
-      <button class="mini-btn" data-a="adm-st-menu" data-sid="${x.id}" aria-label="خيارات ${h(x.name)}">${icon('more', 18)}</button></div>`).join('')}</div>`
-    : empty('👨‍🎓', 'لا يوجد طلاب في هذا الصف بعد.', '<button class="btn" data-a="adm-st-import">📥 استيراد الطلاب</button>')}</div>`;
-}
-function admSubjects() {
-  const subs = setupNow().subjects;
-  return `<p class="small muted">لكل مادة أنشطة التقويم المستمر الخاصة بها (مجموعها 60). يرصد المعلم الدرجات فيها ولا يستطيع تغيير أسمائها أو درجاتها، ويضيف ما يشاء في الأنشطة الإضافية.</p>
-    ${subs.map((x, i) => { const tot = (x.ca || []).reduce((n, a) => n + (Number(a.max) || 0), 0);
-      return `<div class="card"><div class="row"><b class="grow" style="font-size:1.05rem">${h(x.name)}</b>
-        <span class="pill ${tot === 60 ? 'p' : 'l'}">${fmtN(tot)} / 60</span>
-        <button class="mini-btn" data-a="adm-sub-move" data-id="${x.id}" data-d="-1" ${i === 0 ? 'disabled style="opacity:.3"' : ''}>${icon('up', 16)}</button>
-        <button class="mini-btn" data-a="adm-sub-move" data-id="${x.id}" data-d="1" ${i === subs.length - 1 ? 'disabled style="opacity:.3"' : ''}>${icon('down', 16)}</button>
-        <button class="mini-btn" data-a="adm-sub-edit" data-id="${x.id}" aria-label="تعديل">${icon('edit', 16)}</button>
-        <button class="mini-btn" data-a="adm-sub-del" data-id="${x.id}" style="color:var(--a)" aria-label="حذف">${icon('trash', 16)}</button></div>
-        <div class="chips" style="margin-top:8px">${(x.ca || []).map(a => `<span class="chip">${h(a.name)} <b>${fmtN(a.max)}</b></span>`).join('') || '<span class="muted small">لا توجد أنشطة تقويم بعد</span>'}</div></div>`; }).join('')}
-    <button class="btn block" data-a="adm-sub-edit" data-id="">${icon('plus', 18)} مادة جديدة</button>`;
-}
-function admStaff() {
-  const list = staffList();
-  return `<p class="small muted">كل معلم يدخل باسم مستخدم وكلمة مرور خاصة، ويرى الصفوف والمواد المسندة إليه فقط. بعد تاريخ الانتهاء تُقفل كل صلاحياته حتى تمددها.</p>
-    ${list.map(m => { const [k, l] = staffState(m);
-      return `<div class="card"><div class="row"><div class="grow"><b>${h(m.name)}</b> <span class="tiny muted" dir="ltr">${h(m.username)}</span>
-          <div class="tiny muted">${untilText(m)}</div></div>
-        <span class="pill ${k === 'on' ? 'p' : 'a'}">${l}</span>${m.role === 'admin' ? '<span class="pill">مدير</span>' : ''}</div>
-        <div class="small" style="margin-top:6px">${(m.pairs || []).length ? (m.pairs || []).map(p => `<span class="chip" style="margin:2px">${h(pairLabel(p))}</span>`).join('') : '<span class="muted">لا توجد صفوف مسندة</span>'}</div>
-        <div class="row wrap" style="margin-top:10px;gap:6px">
-          <button class="btn sm" data-a="adm-staff-edit" data-id="${m.id}">${icon('edit', 16)} الصفوف والمدة</button>
-          <button class="btn sm sec" data-a="adm-staff-pw" data-id="${m.id}">🔑 كلمة مرور جديدة</button>
-          ${m.id === store.uid ? '' : `<button class="btn sm sec" data-a="adm-staff-toggle" data-id="${m.id}">${m.active === true ? '⏸ إيقاف' : '▶ تفعيل'}</button>
-          <button class="btn sm ghost" style="color:var(--a)" data-a="adm-staff-del" data-id="${m.id}">${icon('trash', 16)}</button>`}</div></div>`; }).join('')}
-    <button class="btn block" data-a="adm-staff-edit" data-id="">${icon('plus', 18)} حساب معلم جديد</button>`;
-}
-function admSchool() {
-  const st = setupNow();
-  return `<div class="card"><div class="field"><label>اسم المدرسة</label><input class="inp" id="sc-name" value="${h(st.school || SD().meta?.name || '')}"></div>
-    <div class="field"><label>العام الدراسي</label><input class="inp" id="sc-year" value="${h(st.year || '')}"></div>
-    <div class="field"><label>اسم الفصل الدراسي الحالي</label><input class="inp" id="sc-term" value="${h(st.term?.name || '')}"></div>
-    <button class="btn block" data-a="adm-school-save">حفظ</button></div>
-  <div class="sec-title">بدء فصل دراسي جديد</div><div class="card">
-    <p class="small muted" style="margin-top:0">يبدأ كل المعلمين صفحة جديدة: درجات تقويم مستمر وأنشطة إضافية فارغة، وتعرض البوابة الفصل الجديد. الطلاب والأرقام السرية والحسابات تبقى كما هي، ودرجات الفصل السابق تبقى محفوظة.</p>
-    <button class="btn sec block" data-a="adm-term-new">📅 بدء فصل دراسي جديد</button></div>
-  <div class="sec-title">البوابة</div><div class="card">
-    <p class="small" style="margin-top:0">رابط أولياء الأمور: <a href="${PORTAL_URL}" target="_blank" rel="noopener" dir="ltr">${PORTAL_URL}</a></p>
-    <div class="row wrap" style="gap:6px"><button class="btn sm sec" data-a="adm-cards" data-id="">🖨️ بطاقات الدخول</button><button class="btn sm sec" data-a="adm-repair">🛠️ إصلاح صفحات الطلاب</button></div></div>
-  <div class="sec-title">نسخة من بيانات المدرسة</div><div class="card">
-    <p class="small muted" style="margin-top:0">الصفوف والمواد والطلاب والأرقام السرية والحسابات في ملف واحد. (درجات كل معلم محفوظة في حسابه ونسخه الاحتياطية.)</p>
-    <button class="btn sec block" data-a="adm-dump">${icon('download', 18)} تنزيل نسخة</button></div>`;
-}
-
-// ---------- محررات مدير النظام ----------
-async function admStudentForm(sid, cid) {
-  const x = sid ? SD().students[sid] : null;
-  const r = await formBox({ title: x ? 'تعديل بيانات الطالب' : 'إضافة طالب', fields: [
-    { k: 'name', label: 'اسم الطالب', value: x?.name, required: true },
-    { k: 'classId', label: 'الصف', type: 'select', value: x?.classId || cid, options: setupNow().classes.map(c => ({ v: c.id, l: c.name })) },
-    { k: 'birth', label: 'تاريخ الميلاد', type: 'date', value: x?.birth },
-    { k: 'phone', label: 'هاتف ولي الأمر', type: 'tel', inputmode: 'tel', value: x?.phone, placeholder: '9xxxxxxx' },
-    { k: 'info', label: 'ملاحظات عامة (اختياري)', type: 'textarea', value: x?.info }] });
-  if (!r) return;
-  const data = { name: r.name, classId: r.classId, birth: r.birth || '', phone: normDigits(r.phone).replace(/[^\d+]/g, ''), info: r.info || '' };
-  if (x) await run('جارٍ الحفظ', () => SC.updateStudent(sid, data), 'تم الحفظ');
-  else await run('جارٍ الإضافة', () => SC.addStudents(r.classId, [data]), res => res.dup ? 'الطالب موجود بالاسم نفسه في الصف' : 'تمت إضافة الطالب');
-}
-function subjectEditor(id) {
-  const cur = id ? setupNow().subjects.find(x => x.id === id) : null;
-  let rows = (cur?.ca || []).map(a => ({ ...a }));
-  if (!rows.length) rows = [{ name: 'اختبار قصير 1', max: 10 }, { name: 'اختبار قصير 2', max: 10 }, { name: 'الواجبات والمشاركة', max: 10 }, { name: 'المشروع', max: 10 }, { name: 'الاختبار الشفهي', max: 10 }, { name: 'اختبار نهاية الوحدة', max: 10 }];
-  openModal({
-    title: cur ? `تعديل مادة ${cur.name}` : 'مادة جديدة',
-    body: `<div class="field"><label>اسم المادة</label><input class="inp" id="sb-name" value="${h(cur?.name || '')}" placeholder="مثال: اللغة الإنجليزية"></div>
-      <div class="row" style="justify-content:space-between"><b class="small">أنشطة التقويم المستمر</b><span id="sb-tot" class="pill"></span></div>
-      <div id="sb-rows"></div><button class="btn sm sec" id="sb-add" style="margin-top:6px">${icon('plus', 16)} نشاط</button>
-      <p class="tiny muted">تغيير اسم نشاط أو درجته لا يحذف الدرجات المرصودة. حذف نشاط يخفي درجاته من السجل والبوابة.</p>`,
-    foot: `<button class="btn sec" data-close>إلغاء</button><button class="btn" id="sb-save">حفظ</button>`,
-    onMount: el => {
-      const box = el.querySelector('#sb-rows'), tot = el.querySelector('#sb-tot');
-      const read = () => { rows = [...box.querySelectorAll('.sb-r')].map((r, i) => ({ ...rows[i], name: r.querySelector('.n').value, max: num(r.querySelector('.m').value) ?? 0 })); };
-      const total = () => { const t = rows.reduce((n, a) => n + (Number(a.max) || 0), 0); tot.textContent = `المجموع ${fmtN(t)} / 60`; tot.className = 'pill ' + (t === 60 ? 'p' : 'l'); };
-      const draw = () => {
-        box.innerHTML = rows.map((a, i) => `<div class="row sb-r" style="gap:6px;margin-bottom:6px"><input class="inp grow n" value="${h(a.name)}" placeholder="اسم النشاط">
-          <input class="inp m" value="${h(fmtN(a.max))}" inputmode="decimal" style="width:70px;text-align:center"><button class="mini-btn" data-rm="${i}" style="color:var(--a)">${icon('trash', 16)}</button></div>`).join('');
-        box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { read(); rows.splice(+b.dataset.rm, 1); draw(); });
-        box.querySelectorAll('input').forEach(i => i.oninput = () => { read(); total(); });
-        total();
-      };
-      draw();
-      el.querySelector('#sb-add').onclick = () => { read(); rows.push({ name: '', max: 10 }); draw(); box.querySelector('.sb-r:last-child .n')?.focus(); };
-      el.querySelector('#sb-save').onclick = async () => {
-        read(); const name = el.querySelector('#sb-name').value.trim();
-        if (!name) { toast('اكتب اسم المادة', { err: true }); return; }
-        const ca = rows.filter(a => String(a.name).trim());
-        if (ca.some(a => !(Number(a.max) > 0))) { toast('الدرجة العظمى لكل نشاط يجب أن تكون أكبر من صفر', { err: true }); return; }
-        const t = ca.reduce((n, a) => n + Number(a.max), 0);
-        if (t !== 60 && !await confirmBox({ title: 'المجموع ليس 60', msg: `مجموع أنشطة التقويم المستمر ${fmtN(t)}. هل تريد الحفظ هكذا؟`, ok: 'حفظ' })) return;
-        const ok = await run('جارٍ الحفظ', () => SC.saveSubject({ id: cur?.id, name, ca }), 'تم حفظ المادة');
-        if (ok) closeModal();
-      };
-    }
-  });
-}
-function staffEditor(id) {
-  const m = id ? SD().staff[id] : null; const st = setupNow();
-  const others = {}; staffList().forEach(o => { if (o.id !== id) (o.pairs || []).forEach(p => (others[p] = others[p] || []).push(o.name)); });
-  const sel = new Set(m?.pairs || []);
-  const until = m?.until?.toDate ? ymd(m.until.toDate()) : (m ? '' : addDays(today(), 120));
-  openModal({
-    title: m ? `حساب ${m.name}` : 'حساب معلم جديد',
-    body: `<div class="field"><label>اسم المعلم</label><input class="inp" id="sf-name" value="${h(m?.name || '')}"></div>
-      ${m ? '' : `<div class="field"><label>اسم المستخدم (بالإنجليزية، للدخول)</label><input class="inp" id="sf-user" dir="ltr" autocapitalize="none" placeholder="ahmed"></div>
-      <div class="field"><label>كلمة المرور (6 أحرف على الأقل)</label><input class="inp" id="sf-pass" dir="ltr" value="${Math.random().toString(36).slice(2, 8)}"><div class="hint">أعطها للمعلم، ويستطيع تغييرها من إعداداته.</div></div>`}
-      <div class="field"><label>نوع الحساب</label><select class="inp" id="sf-role" ${m && id === store.uid ? 'disabled' : ''}><option value="teacher" ${m?.role !== 'admin' ? 'selected' : ''}>معلم</option><option value="admin" ${m?.role === 'admin' ? 'selected' : ''}>مدير النظام (صلاحيات كاملة)</option></select></div>
-      <div class="field" id="sf-until-f"><label>آخر يوم للدخول</label><input class="inp" type="date" id="sf-until" value="${h(until)}">
-        <div class="row wrap" style="gap:4px;margin-top:6px">${[[7, 'أسبوع'], [30, 'شهر'], [120, 'فصل'], [300, 'سنة']].map(([d, l]) => `<button type="button" class="btn sm ghost" data-add="${d}">+${l}</button>`).join('')}<button type="button" class="btn sm ghost" data-add="0">بلا انتهاء</button></div>
-        <div class="hint">بعد هذا اليوم تُقفل كل صلاحيات المعلم في التطبيق حتى تمددها.</div></div>
-      <div class="field"><label>الصفوف والمواد التي يدرّسها</label>
-        ${st.classes.length && st.subjects.length ? `<div style="overflow:auto"><table class="preview"><thead><tr><th></th>${st.subjects.map(x => `<th>${h(x.name)}</th>`).join('')}</tr></thead><tbody>
-        ${st.classes.map(c => `<tr><th>${h(c.name)}</th>${st.subjects.map(x => { const p = pairId(c.id, x.id); const o = others[p];
-          return `<td style="text-align:center"><input type="checkbox" class="sf-p" value="${p}" ${sel.has(p) ? 'checked' : ''}>${o ? `<div class="tiny muted">${h(o.join('، '))}</div>` : ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`
-        : '<p class="small muted">أنشئ الصفوف والمواد أولاً.</p>'}</div>`,
-    foot: `<button class="btn sec" data-close>إلغاء</button><button class="btn" id="sf-save">${m ? 'حفظ' : 'إنشاء الحساب'}</button>`,
-    onMount: el => {
-      const u = el.querySelector('#sf-until'), role = el.querySelector('#sf-role'), uf = el.querySelector('#sf-until-f');
-      const syncRole = () => uf.classList.toggle('hidden', role.value === 'admin'); role.onchange = syncRole; syncRole();
-      el.querySelectorAll('[data-add]').forEach(b => b.onclick = () => { const d = +b.dataset.add; u.value = d ? addDays(u.value && u.value > today() ? u.value : today(), d) : ''; });
-      el.querySelector('#sf-save').onclick = async () => {
-        const name = el.querySelector('#sf-name').value.trim(); if (!name) { toast('اكتب اسم المعلم', { err: true }); return; }
-        const pairs = [...el.querySelectorAll('.sf-p:checked')].map(i => i.value);
-        const data = { name, role: role.value, until: role.value === 'admin' ? '' : u.value, pairs };
-        let ok;
-        if (m) ok = await run('جارٍ الحفظ', () => SC.updateStaff(id, data), 'تم الحفظ');
-        else {
-          const user = el.querySelector('#sf-user').value.trim().toLowerCase(), pass = el.querySelector('#sf-pass').value.trim();
-          ok = await run('جارٍ إنشاء الحساب', () => SC.createStaff({ ...data, username: user, pass }));
-          if (ok) { closeModal(); setTimeout(() => credsBox(name, user, pass), 300); return; }
-        }
-        if (ok) closeModal();
-      };
-    }
-  });
-}
-function credsBox(name, user, pass) {
-  const text = `السلام عليكم ${name}\nبيانات دخولك إلى سجل الدرجات:\nالرابط: ${location.origin + location.pathname}\nاسم المستخدم: ${user}\nكلمة المرور: ${pass}`;
-  openModal({ title: 'بيانات الدخول', body: `<p class="small">أرسلها للمعلم. لن تظهر كلمة المرور مرة أخرى.</p><pre style="white-space:pre-wrap;background:var(--card2);padding:12px;border-radius:12px;direction:rtl">${h(text)}</pre>`,
-    foot: `<button class="btn sec" data-copy>نسخ</button><a class="btn" style="background:#128c7e" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(text)}">واتساب</a>`,
-    onMount: el => el.querySelector('[data-copy]').onclick = () => { navigator.clipboard?.writeText(text); toast('تم النسخ'); } });
-}
-function printCards(cid) {
-  const st = setupNow(); const school = st.school || SD().meta?.name || '';
-  const classes = cid ? st.classes.filter(c => c.id === cid) : st.classes;
-  const cards = classes.flatMap(c => studentsOfClass(c.id).map(x => ({ x, c }))).filter(o => SD().pins[o.x.id]);
-  if (!cards.length) { toast('لا يوجد طلاب', { err: true }); return; }
-  const w = window.open('', '_blank'); if (!w) { toast('اسمح بالنوافذ المنبثقة للطباعة', { err: true }); return; }
-  w.document.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>بطاقات الدخول</title><style>
-    body{font-family:Tajawal,Arial,sans-serif;margin:10px}.g{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
-    .c{border:1.5px dashed #888;border-radius:10px;padding:10px 12px;break-inside:avoid;font-size:13px}.c b.p{font-size:22px;letter-spacing:3px;font-family:monospace}
-    .s{color:#555;font-size:11px}.n{font-size:15px;font-weight:700;margin:4px 0}@media print{button{display:none}}</style></head><body>
-    <button onclick="print()" style="margin-bottom:10px;padding:8px 16px">طباعة</button><div class="g">${cards.map(({ x, c }) => `<div class="c"><div class="s">${h(school)} — بوابة الدرجات</div>
-    <div class="n">${h(x.name)}</div><div>الصف: ${h(c.name)}</div><div>الرقم السري: <b class="p">${h(SD().pins[x.id].pin)}</b></div>
-    <div class="s" dir="ltr" style="text-align:right">${PORTAL_URL}</div></div>`).join('')}</div></body></html>`);
-  w.document.close();
-}
-const ADM = {
-  'adm-tab': el => setView({ at: el.dataset.t, cls: null }),
-  'adm-cls': el => nav({ name: 'admin', at: 'classes', cls: el.dataset.id }),
-  'adm-cls-open': () => { const c = getClass(CID()); if (c?.school) nav({ name: 'admin', at: 'classes', cls: c.school.classId }); },
-  'adm-cls-add': async () => { const r = await formBox({ title: 'صف جديد', fields: [{ k: 'name', label: 'اسم الصف', placeholder: 'مثال: 7/1', required: true }] }); if (r) run('جارٍ الحفظ', () => SC.addClass(r.name), 'تمت إضافة الصف'); },
-  'adm-cls-rename': async el => { const c = setupNow().classes.find(x => x.id === el.dataset.id); const r = await formBox({ title: 'تعديل اسم الصف', fields: [{ k: 'name', label: 'اسم الصف', value: c.name, required: true }] }); if (r) run('جارٍ الحفظ', () => SC.renameClass(c.id, r.name), 'تم الحفظ'); },
-  'adm-cls-move': el => run('', () => SC.moveClass(el.dataset.id, +el.dataset.d)),
-  'adm-cls-del': async el => { const c = setupNow().classes.find(x => x.id === el.dataset.id);
-    if (await confirmBox({ title: 'حذف الصف', msg: `حذف الصف <b>${h(c.name)}</b>؟ يجب أن يكون بلا طلاب، ويُلغى إسناده للمعلمين.`, ok: 'حذف', danger: true })) run('جارٍ الحذف', () => SC.deleteClass(c.id), 'تم حذف الصف'); },
-  'adm-st-add': () => admStudentForm(null, view.cls),
-  'adm-st-edit': el => admStudentForm(el.dataset.sid, view.cls),
-  'adm-st-import': () => { const cid = view.cls; openImport(cid, list => run('جارٍ إضافة الطلاب', () => SC.addStudents(cid, list), r => `تمت إضافة الطلاب: ${r.added}${r.dup ? ` — تم تجاهل المكرر: ${r.dup}` : ''}`)); },
-  'adm-st-az': async () => { const list = studentsOfClass(view.cls).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-    if (await confirmBox({ title: 'ترتيب أبجدي', msg: 'ترتيب طلاب الصف أبجدياً؟ يظهر الترتيب نفسه عند كل المعلمين.', ok: 'ترتيب' })) run('جارٍ الترتيب', () => SC.reorderStudents(view.cls, list.map(x => x.id))); },
-  'adm-st-move': el => { const list = studentsOfClass(view.cls).map(x => x.id); const i = list.indexOf(el.dataset.sid), j = i + +el.dataset.d;
-    if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; run('', () => SC.reorderStudents(view.cls, list)); },
-  'adm-st-menu': el => { const sid = el.dataset.sid; const x = SD().students[sid]; const fake = { dataset: { sid } };
-    menu(x.name, [
-      { ic: '✏️', t: 'تعديل البيانات أو نقله لصف آخر', fn: () => admStudentForm(sid, view.cls) },
-      { ic: '📷', t: 'الصورة', fn: () => { view.sid = sid; A.photo(); } },
-      { ic: '🔄', t: 'رقم سري جديد', fn: () => ADM['adm-pin'](fake) },
-      { ic: '⬆️', t: 'تحريك لأعلى', fn: () => ADM['adm-st-move']({ dataset: { sid, d: '-1' } }) },
-      { ic: '⬇️', t: 'تحريك لأسفل', fn: () => ADM['adm-st-move']({ dataset: { sid, d: '1' } }) },
-      { ic: '🗑️', t: 'حذف الطالب', danger: true, fn: () => ADM['adm-st-del'](fake) }], `الرقم السري: <b dir="ltr">${h(SD().pins[sid]?.pin || '—')}</b>`); },
-  'adm-st-del': async el => { const x = SD().students[el.dataset.sid];
-    if (await confirmBox({ title: 'حذف طالب', msg: `حذف <b>${h(x.name)}</b> من المدرسة؟ يُحذف من سجلات كل المعلمين ومن البوابة، ويتوقف رقمه السري.`, ok: 'حذف', danger: true })) run('جارٍ الحذف', () => SC.deleteStudent(el.dataset.sid), 'تم حذف الطالب'); },
-  'adm-pin': async el => { const x = SD().students[el.dataset.sid];
-    if (await confirmBox({ title: 'رقم سري جديد', msg: `إصدار رقم سري جديد لـ <b>${h(x.name)}</b>؟ يتوقف الرقم القديم فوراً.`, ok: 'إصدار' })) run('جارٍ الإصدار', () => SC.regenPin(el.dataset.sid), pin => `الرقم السري الجديد: ${pin}`); },
-  'adm-cards': el => printCards(el.dataset.id || null),
-  'adm-sub-edit': el => subjectEditor(el.dataset.id || null),
-  'adm-sub-move': el => run('', () => SC.moveSubject(el.dataset.id, +el.dataset.d)),
-  'adm-sub-del': async el => { const x = setupNow().subjects.find(k => k.id === el.dataset.id);
-    if (await confirmBox({ title: 'حذف المادة', msg: `حذف مادة <b>${h(x.name)}</b>؟ يُلغى إسنادها للمعلمين وتختفي أنشطة تقويمها من سجلاتهم.`, ok: 'حذف', danger: true })) run('جارٍ الحذف', () => SC.deleteSubject(x.id), 'تم حذف المادة'); },
-  'adm-staff-edit': el => staffEditor(el.dataset.id || null),
-  'adm-staff-pw': async el => { const m = SD().staff[el.dataset.id];
-    const r = await formBox({ title: `كلمة مرور جديدة — ${m.name}`, fields: [{ k: 'p', label: 'كلمة المرور الجديدة', value: Math.random().toString(36).slice(2, 8), required: true }], extra: '<p class="tiny muted">يبقى اسم المستخدم كما هو وتبقى كل بيانات المعلم، وتتوقف كلمة المرور القديمة.</p>' });
-    if (r && await run('جارٍ التغيير', () => SC.resetPassword(m.id, r.p))) credsBox(m.name, m.username, r.p); },
-  'adm-staff-toggle': el => { const m = SD().staff[el.dataset.id]; run('جارٍ الحفظ', () => SC.updateStaff(m.id, { active: m.active !== true }), m.active === true ? 'تم إيقاف الحساب' : 'تم تفعيل الحساب'); },
-  'adm-staff-del': async el => { const m = SD().staff[el.dataset.id];
-    if (await confirmBox({ title: 'حذف الحساب', msg: `حذف حساب <b>${h(m.name)}</b>؟ لن يستطيع الدخول. (للإيقاف المؤقت استخدم «إيقاف» بدلاً من ذلك.)`, ok: 'حذف', danger: true })) run('جارٍ الحذف', () => SC.deleteStaff(m.id), 'تم حذف الحساب'); },
-  'adm-school-save': () => { const st = setupNow();
-    run('جارٍ الحفظ', () => SC.saveSetup({ school: $('#sc-name').value.trim(), year: $('#sc-year').value.trim(), term: { ...st.term, name: $('#sc-term').value.trim() } }), 'تم الحفظ'); },
-  'adm-term-new': async () => { const r = await formBox({ title: 'بدء فصل دراسي جديد', submit: 'بدء', danger: true, fields: [{ k: 'n', label: 'اسم الفصل الجديد', value: 'الفصل الدراسي الثاني', required: true }],
-      extra: '<p class="small" style="color:var(--a)">تبدأ درجات التقويم المستمر والأنشطة الإضافية من جديد عند كل المعلمين، وتعرض البوابة الفصل الجديد.</p>' });
-    if (r) run('جارٍ البدء', () => SC.newTerm(r.n), 'بدأ الفصل الدراسي الجديد'); },
-  'adm-repair': () => run('جارٍ الإصلاح', () => SC.repairStudents(), n => n ? `أُصدرت أرقام سرية لـ ${n} طالب` : 'تم — كل صفحات الطلاب سليمة'),
-  'adm-dump': () => fileReady(new File([JSON.stringify(SC.schoolDump())], `نسخة-المدرسة-${today()}.json`, { type: 'application/json' }))
-};
 
 // ============ أدوات الإجراءات ============
 const CID = () => (view.name === 'home' || view.name === 'class' ? (view.id || currentClassId()) : view.cid);
@@ -980,11 +676,7 @@ function pickFileCam(accept, capture) {
 }
 async function takePhoto(sid, fromGallery = false) {
   const f = await pickFileCam('image/*', fromGallery ? null : 'environment'); if (!f) return;
-  try {
-    const d = await resizeImage(f);
-    if (SCH()) { if (!ADMIN()) return; await SC.setPhoto(sid, d); } else store.put('photos', sid, { d });
-    toast('تم حفظ الصورة');
-  } catch (e) { console.error(e); toast('تعذّر حفظ الصورة', { err: true }); }
+  try { store.put('photos', sid, { d: await resizeImage(f) }); toast('تم حفظ الصورة'); } catch (e) { toast('تعذّرت قراءة الصورة', { err: true }); }
 }
 function openClassPicker() {
   const cls = classesNow(); const cur = CID();
@@ -992,14 +684,14 @@ function openClassPicker() {
     title: `الصفوف — ${curTerm()?.name || ''}`,
     body: `<div class="list">${cls.map(c => `<div class="item"><button class="grow row" style="text-align:right" data-pick="${c.id}">
         <span class="class-ic">${h(c.name.slice(0, 4))}</span><span class="grow"><b>${h(c.name)}</b><div class="muted small">${c.students.length} طالب</div></span>${c.id === cur ? '<span class="pill p">الحالي</span>' : ''}</button>
-        ${SCH() ? '' : `<button class="mini-btn" data-menu="${c.id}" aria-label="خيارات">${icon('more', 18)}</button>`}</div>`).join('')}</div>
-      ${cls.length ? '' : `<p class="muted center">${SCH() ? 'لم تُسند إليك صفوف بعد' : 'لا توجد صفوف بعد'}</p>`}`,
-    foot: SCH() ? '' : `<button class="btn sec" data-term>تغيير الفصل الدراسي</button><button class="btn" data-add>${icon('plus', 18)} صف جديد</button>`,
+        <button class="mini-btn" data-menu="${c.id}" aria-label="خيارات">${icon('more', 18)}</button></div>`).join('')}</div>
+      ${cls.length ? '' : '<p class="muted center">لا توجد صفوف بعد</p>'}`,
+    foot: `<button class="btn sec" data-term>تغيير الفصل الدراسي</button><button class="btn" data-add>${icon('plus', 18)} صف جديد</button>`,
     onMount: el => {
       el.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { const id = b.dataset.pick; closeModalThen(() => setView({ name: 'home', id })); });
       el.querySelectorAll('[data-menu]').forEach(b => b.onclick = () => { const id = b.dataset.menu; closeModalThen(() => classMenu(id)); });
-      el.querySelector('[data-add]')?.addEventListener('click', () => closeModalThen(addClass));
-      el.querySelector('[data-term]')?.addEventListener('click', () => closeModalThen(openTermPicker));
+      el.querySelector('[data-add]').onclick = () => closeModalThen(addClass);
+      el.querySelector('[data-term]').onclick = () => closeModalThen(openTermPicker);
     }
   });
 }
@@ -1181,7 +873,7 @@ function detectCols(rows, ncol) {
   if (!map.includes('name')) { const j = map.indexOf('skip'); if (j >= 0) map[j] = 'name'; }
   return map;
 }
-function openImport(cid, onDone) {
+function openImport(cid) {
   let rows = [], map = [], header = false;
   const OPTS = [['name', 'الاسم'], ['birth', 'تاريخ الميلاد'], ['phone', 'هاتف ولي الأمر'], ['skip', 'تجاهل']];
   openModal({
@@ -1230,7 +922,6 @@ function openImport(cid, onDone) {
         prev.querySelectorAll('select[data-j]').forEach(s => s.onchange = () => { map[+s.dataset.j] = s.value; draw(); });
       }
       go.onclick = () => {
-        if (onDone) { const list = built(); closeModalThen(() => onDone(list)); return; }
         const c = getClass(cid); const have = new Set(c.students.map(s => s.name.replace(/\s+/g, ' ').trim()));
         const add = []; let dup = 0;
         for (const s of built()) { if (have.has(s.name)) { dup++; continue; } have.add(s.name); add.push({ id: rid(), ...s, info: '' }); }
@@ -1317,15 +1008,14 @@ async function activityForm(cid, aid) {
   if (!r) return;
   const max = num(r.max); if (max == null || max <= 0) { toast('الدرجة العظمى غير صحيحة', { err: true }); return; }
   if (a) { store.patch('activities', aid, { name: r.name, max, date: r.date || '' }); return; }
-  const id = rid(); const order = Math.max(0, ...actsOfKind(cid, 'ex').map(x => x.order ?? 0)) + 1;
+  const id = rid(); const order = Math.max(0, ...actsOf(cid).map(x => x.order ?? 0)) + 1;
   store.put('activities', id, { classId: cid, name: r.name, max, date: r.date || '', order, created: Date.now(), grades: {} });
-  if (SCH()) view.gk = 'ex';
   copyActTo({ name: r.name, max, date: r.date || '' }, picked);
-  nav({ name: 'act', cid, aid: id, wait: Date.now(), gk: view.gk });
+  nav({ name: 'act', cid, aid: id });
 }
 function copyActTo(a, classIds) {
   if (!classIds.length) return;
-  const ops = classIds.map((c, i) => ({ c: 'activities', id: rid(), data: { classId: c, name: a.name, max: a.max, date: a.date || '', order: Math.max(0, ...actsOfKind(c, 'ex').map(x => x.order ?? 0)) + 1, created: Date.now() + i, grades: {} } }));
+  const ops = classIds.map((c, i) => ({ c: 'activities', id: rid(), data: { classId: c, name: a.name, max: a.max, date: a.date || '', order: Math.max(0, ...actsOf(c).map(x => x.order ?? 0)) + 1, created: Date.now() + i, grades: {} } }));
   store.putMany(ops);
   toast(`أُضيف النشاط أيضاً إلى: ${classIds.map(id => getClass(id)?.name).join('، ')}`, { ms: 3500 });
 }
@@ -1337,7 +1027,7 @@ async function copyActDialog(aid) {
   copyActTo(a, others.filter(c => r['c' + c.id]).map(c => c.id));
 }
 function moveAct(aid, dir) {
-  const a = getAct(aid); const list = actsOf(a.classId).filter(x => !SCH() || x.kind === a.kind); const i = list.findIndex(x => x.id === aid); const j = i + dir;
+  const a = getAct(aid); const list = actsOf(a.classId); const i = list.findIndex(x => x.id === aid); const j = i + dir;
   if (j < 0 || j >= list.length) { toast(dir < 0 ? 'هذا أول نشاط' : 'هذا آخر نشاط'); return; }
   [list[i], list[j]] = [list[j], list[i]];
   list.forEach((x, k) => { if (x.order !== k) store.patch('activities', x.id, { order: k }); });
@@ -1659,6 +1349,7 @@ async function backupImport() {
   if (!await confirmBox({ title: 'استيراد نسخة احتياطية', msg: `النسخة بتاريخ <b>${h(when)}</b> وتحتوي <b>${n}</b> صف.<br>سيتم <b>استبدال جميع البيانات الحالية</b> بمحتوى النسخة. يُنصح بحفظ نسخة من بياناتك الحالية أولاً.`, ok: 'استبدال البيانات', danger: true })) return;
   settingsChecked = true; unlocked = true; SS.set('sj_unlock', '1');
   await withBusy('جارٍ استيراد البيانات', () => store.replaceAll(obj.data));
+  holdPortalDeletes();
   nav({ name: 'home' }, true); toast('تم استيراد النسخة بنجاح');
 }
 
@@ -1675,6 +1366,7 @@ async function loadBackups() {
   try { bk.list = await store.backupList(); } catch (e) { console.error(e); bk.err = 'تعذّر تحميل قائمة النسخ — تحقق من الاتصال'; bk.list = []; }
   bk.loading = false; if (view.name === 'settings') scheduleRender();
 }
+function holdPortalDeletes() { portal.holdDeletes = true; LS.set('sj_hold_del', '1'); }
 function backupSection() {
   if (bk.list === null && !bk.loading) setTimeout(loadBackups, 0);
   const auto = S().autoBackup !== false;
@@ -1715,7 +1407,7 @@ async function cloudBackupRestore(id) {
     const data = await store.backupLoad(id);
     if (Object.keys(store.state.classes).length) await store.backupSave({ kind: 'safety', note: 'قبل الاسترجاع' });
     settingsChecked = true; unlocked = true; SS.set('sj_unlock', '1');
-    await store.replaceAll(data); return true;
+    await store.replaceAll(data); holdPortalDeletes(); return true;
   }, 'تعذّر استرجاع النسخة — تحقق من الاتصال');
   if (!ok) return;
   bk.list = null; nav({ name: 'home' }, true);
@@ -1810,11 +1502,10 @@ const A = {
     { ic: '📄', t: 'تصدير الدرجات (PDF / Excel)', fn: () => exportGrades(id) },
     { ic: '📋', t: 'سجل الحضور وتصديره', fn: () => attReport(id) },
     { ic: '⚠️', t: 'طلاب يحتاجون متابعة', fn: () => nav({ name: 'risk' }) },
-    ...(SCH() ? (ADMIN() ? [{ ic: '🏫', t: 'إدارة طلاب الصف وصورهم', fn: () => A['adm-cls-open']() }] : []) : [
     { ic: '📥', t: 'استيراد طلاب', fn: () => openImport(id) },
     { ic: '📑', t: 'نسخ الصف إلى فصل دراسي آخر', fn: () => copyClass(id) },
     { ic: '✏️', t: 'تعديل اسم الصف', fn: () => renameClass(id) },
-    { ic: '🗑️', t: 'حذف الصف', danger: true, fn: () => deleteClass(id) }])]); },
+    { ic: '🗑️', t: 'حذف الصف', danger: true, fn: () => deleteClass(id) }]); },
   cam: el => takePhoto(el.dataset.sid),
   'att-cell': el => {
     const c = getClass(CID()); const d = el.dataset.d, sid = el.dataset.sid; const cur = attOn(c.id, d)?.[sid];
@@ -1890,7 +1581,7 @@ const A = {
   // ملف الطالب
   photo: () => {
     const sid = view.sid; const items = [{ ic: '📷', t: 'التقاط صورة بالكاميرا', fn: () => takePhoto(sid) }, { ic: '🖼️', t: 'اختيار من المعرض', fn: () => takePhoto(sid, true) }];
-    if (photoOf(sid)) items.push({ ic: '🗑️', t: 'حذف الصورة', danger: true, fn: () => SCH() ? SC.setPhoto(sid, '') : store.remove('photos', sid) });
+    if (photoOf(sid)) items.push({ ic: '🗑️', t: 'حذف الصورة', danger: true, fn: () => store.remove('photos', sid) });
     menu('صورة الطالب', items);
   },
   'wa-free': () => { const s = studentOf(getClass(view.cid), view.sid); waOpen(s.phone, `السلام عليكم ورحمة الله، ولي أمر الطالب ${s.name} المحترم، `); },
@@ -1921,11 +1612,15 @@ const A = {
   'backup-export': backupExport, 'backup-import': backupImport,
   'wipe-all': wipeAll,
   'cbk-save': cloudBackupSave, 'cbk-restore': el => cloudBackupRestore(el.dataset.id), 'cbk-del': el => cloudBackupDelete(el.dataset.id), 'cbk-reload': () => { bk.list = null; render(); },
-  'pub-now': async () => { await SC.publisher.run(); toast(SC.publisher.status === 'error' ? SC.publisher.error : 'تم النشر في البوابة', { err: SC.publisher.status === 'error' }); render(); },
-  'pw-change': changePassword,
-  'logout-now': async () => { SS.del('sj_unlock'); await store.logout(); location.reload(); },
-  gk: el => setView({ gk: el.dataset.k }),
-  ...ADM,
+  'plink-login': portalLogin, 'plink-off': portalOff,
+  'plink-forget': async () => { if (!await confirmBox({ title: 'إيقاف الدخول التلقائي', msg: 'ستُحذف كلمة مرور البوابة من إعدادات حسابك. الأجهزة المسجّلة الآن تبقى تنشر، وأي جهاز جديد يحتاج تسجيل الدخول للبوابة مرة واحدة.', ok: 'إيقاف' })) return; setS({ portal: { pw: DEL } }); toast('أُوقف الدخول التلقائي'); },
+  'plink-sync': async () => { await portal.syncNow(); if (portal.status === 'ok') toast('تمت المزامنة مع البوابة'); else if (portal.status === 'error') toast(portal.error, { err: true }); },
+  'plink-del': async () => {
+    const n = portal.pendingDeletes.length;
+    if (!n || !await confirmBox({ title: 'حذف من البوابة', msg: `حذف ${n} طالباً من بوابة الدرجات مع صفحاتهم ورسائلهم؟ لا يمكن التراجع.`, ok: 'حذف', danger: true })) return;
+    await portal.confirmDeletes(); LS.del('sj_hold_del'); toast(portal.status === 'error' ? portal.error : 'تم الحذف من البوابة', { err: portal.status === 'error' });
+  },
+
   install,
   logout: async () => {
     if (!await confirmBox({ title: store.mode === 'demo' ? 'الخروج' : 'تسجيل الخروج', msg: store.mode === 'demo' ? 'ستبقى البيانات التجريبية محفوظة على هذا الجهاز.' : 'ستبقى بياناتك محفوظة في حسابك ويمكنك الدخول من أي جهاز.', ok: 'خروج' })) return;
@@ -1962,28 +1657,24 @@ document.addEventListener('keydown', e => {
   if (all[i + 1]) { all[i + 1].focus(); all[i + 1].select(); } else e.target.blur();
 });
 document.addEventListener('focusin', e => { if (e.target.classList?.contains('gin')) setTimeout(() => e.target.select(), 0); });
-const AUTH_ERR = {
-  'auth/invalid-credential': 'اسم المستخدم أو كلمة المرور غير صحيحة', 'auth/wrong-password': 'كلمة المرور غير صحيحة', 'auth/user-not-found': 'اسم المستخدم غير موجود',
-  'auth/invalid-email': 'اسم المستخدم غير صحيح', 'auth/email-already-in-use': 'اسم المستخدم مستخدم من قبل', 'auth/weak-password': 'كلمة المرور ضعيفة (6 أحرف على الأقل)',
-  'auth/network-request-failed': 'تحقق من اتصال الإنترنت', 'auth/too-many-requests': 'محاولات كثيرة — حاول لاحقاً',
-  'auth/operation-not-allowed': 'فعّل تسجيل الدخول بالبريد وكلمة المرور في Firebase', 'auth/admin-restricted-operation': 'إنشاء الحسابات متوقف في Firebase (فعّل Enable create)',
-  'permission-denied': 'لا توجد صلاحية — انشر قواعد الحماية (firestore.rules) في Firebase أولاً'
-};
 document.addEventListener('submit', async e => {
   if (e.target.id !== 'authf') return; e.preventDefault();
-  const u = $('#au').value.trim().toLowerCase(), p = $('#ap').value; const err = $('#autherr'); const btn = $('#authbtn'); err.textContent = '';
-  if (!/^[a-z0-9_-]{3,30}$/.test(u)) { err.textContent = 'اسم المستخدم: 3 أحرف إنجليزية أو أرقام على الأقل، بدون مسافات'; return; }
-  if (authTab === 'boot') {
-    if (p.length < 6) { err.textContent = 'كلمة المرور يجب أن تكون 6 أحرف أو أرقام على الأقل'; return; }
-    if (p !== $('#ap2').value) { err.textContent = 'كلمتا المرور غير متطابقتين'; return; }
+  const u = $('#au').value.trim(), p = $('#ap').value; const err = $('#autherr'); const btn = $('#authbtn'); err.textContent = '';
+  if (!/^[a-zA-Z0-9._-]{3,30}$/.test(u)) { err.textContent = 'اسم المستخدم: 3 أحرف إنجليزية أو أرقام على الأقل، بدون مسافات'; return; }
+  if (authTab === 'reg') {
+    if (p.length < 6) { err.textContent = 'رمز الدخول يجب أن يكون 6 أحرف أو أرقام على الأقل'; return; }
+    if (p !== $('#ap2').value) { err.textContent = 'رمزا الدخول غير متطابقين'; return; }
   }
   btn.disabled = true;
-  try {
-    if (authTab === 'boot') await store.bootstrap({ username: u, pass: p, name: $('#an').value.trim(), school: $('#as').value.trim() });
-    else await store.login(u, p);
-  } catch (ex) {
-    console.error(ex); btn.disabled = false;
-    err.textContent = AUTH_ERR[ex.code] || ('تعذّر الدخول: ' + (ex.code || ex.message));
+  try { if (authTab === 'reg') await store.register(u, p); else await store.login(u, p); }
+  catch (ex) {
+    btn.disabled = false;
+    err.textContent = ({
+      'auth/invalid-credential': 'اسم المستخدم أو رمز الدخول غير صحيح', 'auth/wrong-password': 'رمز الدخول غير صحيح', 'auth/user-not-found': 'اسم المستخدم غير موجود',
+      'auth/email-already-in-use': 'اسم المستخدم مستخدم من قبل', 'auth/weak-password': 'رمز الدخول ضعيف (6 أحرف على الأقل)',
+      'auth/network-request-failed': 'تحقق من اتصال الإنترنت', 'auth/too-many-requests': 'محاولات كثيرة — حاول لاحقاً',
+      'auth/operation-not-allowed': 'فعّل تسجيل الدخول بالبريد وكلمة المرور في Firebase', 'auth/admin-restricted-operation': 'إنشاء الحسابات الجديدة متوقف'
+    })[ex.code] || ('تعذّر الدخول: ' + (ex.code || ex.message));
   }
 });
 window.addEventListener('store-error', e => {
@@ -1992,10 +1683,15 @@ window.addEventListener('store-error', e => {
 });
 
 // ============ التشغيل ============
-SC.publisher.onChange = () => { if (view.name === 'settings' || SC.publisher.status === 'error') scheduleRender(); };
+portal.onChange = () => {
+  // بعد استرجاع نسخة: يُرفع الإيقاف تلقائياً إذا لم يكن هناك طلاب ينتظرون الحذف
+  if (portal.holdDeletes && portal.status === 'ok' && !portal.pendingDeletes.length) { portal.holdDeletes = false; LS.del('sj_hold_del'); }
+  scheduleRender(); // الإعدادات وشريط التنبيه في أعلى السجل
+};
+if (LS.get('sj_hold_del')) portal.holdDeletes = true;
 store.onChange = () => {
   scheduleRender();
-  SC.publisher.schedule();
+  portalOnStoreChange();
   for (const m of modals) m.refresh?.();
   if (!notifiedOnce && store.ready && S().years) { notifiedOnce = true; setTimeout(maybeNotify, 1500); }
   if (!autoBkChecked) setTimeout(maybeAutoBackup, 3000);
@@ -2007,15 +1703,8 @@ async function boot() {
   if (store.hasCloud()) {
     try {
       await store.watchAuth(async user => {
-        if (user) {
-          phase = 'app'; render();
-          if (store.bootPromise) await store.bootPromise.catch(() => { });
-          await store.startCloud(user);
-        } else {
-          phase = 'auth'; render();
-          schoolKnown = await store.schoolExists();
-          authTab = schoolKnown === false ? 'boot' : 'login'; render();
-        }
+        if (user) { phase = 'app'; render(); await store.startCloud(user); }
+        else { phase = 'auth'; render(); }
       });
     } catch (e) {
       console.error(e); phase = 'auth'; render();
