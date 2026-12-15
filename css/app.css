@@ -256,3 +256,12 @@ table.preview select{width:100%;font-size:.78rem;padding:3px;border-radius:6px;b
 .plink-banner{display:flex;align-items:center;gap:10px;margin:10px 12px 0;padding:10px 12px;border-radius:var(--r);background:var(--l-l);border:1.5px solid var(--l);color:var(--tx);box-shadow:var(--sh)}
 .plink-banner .plink-ic{font-size:1.2rem}
 .plink-banner .btn{white-space:nowrap}
+
+/* ===== وضع المدرسة ===== */
+.seg-tabs.gk { margin: 8px 10px 4px; }
+.seg-tabs.adm { margin: 0 0 14px; flex-wrap: wrap; }
+.seg-tabs.adm button { flex: 1 1 40%; }
+.sheet th.tot-h { background: var(--pr-xl); }
+.sheet .tot-c { font-size: .95rem; cursor: default; }
+.sheet .tot-c b { font-size: 1.05rem; }
+.hidden { display: none !important; }
