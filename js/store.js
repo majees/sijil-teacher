@@ -58,6 +58,9 @@ const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.name || ''
 export const pairId = (classId, subjectId) => `${classId}~${subjectId}`;
 export const caId = (termId, pid, itemId) => `ca~${termId}~${pid}~${itemId}`;
 
+// سجل كل (صف · مادة) مشترك بين معلمه ومدير النظام: الدرجات والحضور والملاحظات في مجموعات عامة
+// كل وثيقة فيها الحقل pair (= رقم الصف·المادة) وتسمح قواعد الحماية بها لمن أُسند إليه ذلك فقط
+export const SHARED = { activities: 'bacts', attendance: 'batt', notes: 'bnotes' };
 const emptyColls = () => Object.fromEntries(COLLS.map(c => [c, {}]));
 const emptySchool = () => ({ meta: null, me: null, setup: null, students: {}, photos: {}, pins: {}, staff: {}, logins: {}, loaded: new Set() });
 
@@ -207,18 +210,22 @@ export const store = {
     }, e => fail('setup', e)));
     fsM.getDoc(fsM.doc(db, 'school', 'meta')).then(s => { S.meta = s.exists() ? s.data() : null; this.emit(); }).catch(() => { });
 
+    this.priv = Object.fromEntries(Object.keys(SHARED).map(c => [c, {}])); this.privLoaded = new Set();
     for (const c of COLLS) {
+      const shared = !!SHARED[c];
       this._unsubs.push(fsM.onSnapshot(
         fsM.collection(db, 'users', staffId, c),
         { includeMetadataChanges: true },
         snap => {
+          const target = shared ? this.priv[c] : this.raw[c];
           for (const ch of snap.docChanges()) {
-            if (ch.type === 'removed') delete this.raw[c][ch.doc.id];
-            else this.raw[c][ch.doc.id] = ch.doc.data();
+            if (ch.type === 'removed') delete target[ch.doc.id];
+            else target[ch.doc.id] = ch.doc.data();
           }
+          if (shared) { if (!snap.metadata.fromCache) this.privLoaded.add(c); mark(c); this._migrate(); this.emit(); return; }
           this._pending[c] = snap.metadata.hasPendingWrites;
           if (c === 'settings' && !snap.metadata.fromCache) this.serverSettings = true;
-          if (!snap.metadata.fromCache) this.serverLoaded.add(c);
+          if (!snap.metadata.fromCache) { this.serverLoaded.add(c); if (c === 'settings') this._migrate(); }
           this.sync.pending = Object.values(this._pending).some(Boolean);
           mark(c); this.emit();
         },
@@ -235,12 +242,30 @@ export const store = {
     const wasAdmin = prev?.role === 'admin' && prev?.active === true;
     const locked = !!this.lockReason();
     // أعِد الاشتراك عند تغيّر الدور أو الصفوف أو القفل
-    const sig = JSON.stringify([admin, locked, admin ? [] : (me?.classes || []).slice().sort()]);
+    const sig = JSON.stringify([admin, locked, admin ? [] : (me?.classes || []).slice().sort(), admin ? [] : (me?.pairs || []).slice().sort()]);
     if (sig === this._schoolSig) return;
     this._schoolSig = sig;
     Object.keys(U).forEach(stop);
     S.students = {}; S.photos = {}; S.pins = {}; S.staff = {}; S.logins = {};
+    for (const c of Object.keys(SHARED)) { this.raw[c] = {}; this.serverLoaded.delete(c); }
     if (!me || locked) return;
+    // السجلات المشتركة: مدير النظام يقرأ الكل، والمعلم يقرأ (صفوفه · مواده) فقط
+    for (const [c, coll] of Object.entries(SHARED)) {
+      const qs = admin ? [[c, fsM.collection(db, coll)]] : (me.pairs || []).map(p => [c + '_' + p, fsM.query(fsM.collection(db, coll), fsM.where('pair', '==', p))]);
+      const got = new Set();
+      if (!qs.length) this.serverLoaded.add(c);
+      for (const [key, q] of qs) {
+        U['sh_' + key] = fsM.onSnapshot(q, { includeMetadataChanges: true }, snap => {
+          for (const ch of snap.docChanges()) {
+            if (ch.type === 'removed') delete this.raw[c][ch.doc.id]; else this.raw[c][ch.doc.id] = ch.doc.data();
+          }
+          this._pending['sh_' + key] = snap.metadata.hasPendingWrites;
+          this.sync.pending = Object.values(this._pending).some(Boolean);
+          if (!snap.metadata.fromCache) { got.add(key); if (got.size === qs.length) { this.serverLoaded.add(c); this._migrate(); } }
+          this.emit();
+        }, e => { console.error('shared', key, e); this.lastError = e; this.emit(); });
+      }
+    }
     const coll = (key, name, target, q) => {
       U[key] = fsM.onSnapshot(q || fsM.collection(db, name), snap => {
         for (const ch of snap.docChanges()) {
@@ -261,6 +286,42 @@ export const store = {
         coll('ph_' + cid, null, 'photos', fsM.query(fsM.collection(db, 'photos'), fsM.where('classId', '==', cid)));
       }
     }
+  },
+
+  // رقم (الصف · المادة) لوثيقة في السجل المشترك
+  _pairOf(c, id, data) {
+    if (data && data.classId) return data.classId;
+    const cur = this.raw[c]?.[id]; if (cur?.pair || cur?.classId) return cur.pair || cur.classId;
+    if (c === 'activities' && String(id).startsWith('ca~')) return String(id).split('~').slice(2, 4).join('~');
+    if (c === 'attendance') return String(id).split('_')[0];
+    return null;
+  },
+  _isShared(c) { return this.mode === 'cloud' && !!SHARED[c]; },
+  // نقل لمرة واحدة: ما رُصد سابقاً في سجل المعلم الخاص ← السجل المشترك (دون الكتابة فوق درجات موجودة)
+  _migrate() {
+    if (this._migrating || this.mode !== 'cloud' || !this.school.me || this.lockReason()) return;
+    if (!this.serverLoaded.has('settings') || this.raw.settings.migr?.books) return;
+    if (!Object.keys(SHARED).every(c => this.privLoaded?.has(c) && this.serverLoaded.has(c))) return;
+    this._migrating = true;
+    const pairs = new Set(this.school.me.pairs || []); const ops = [];
+    for (const c of Object.keys(SHARED)) {
+      for (const [id, d] of Object.entries(this.priv[c])) {
+        const p = d.classId || this._pairOf(c, id, null); if (!p || !pairs.has(p)) continue;
+        const cur = this.raw[c][id];
+        if (!cur) ops.push({ c, id, data: { ...d, pair: p, classId: p } });
+        else if (c === 'activities' && d.grades) {
+          const add = Object.fromEntries(Object.entries(d.grades).filter(([sid]) => !(sid in (cur.grades || {}))));
+          if (Object.keys(add).length) ops.push({ c, id, data: { ...cur, grades: { ...(cur.grades || {}), ...add } } });
+        } else if (c === 'attendance' && d.days) {
+          const days = { ...(cur.days || {}) };
+          for (const [dd, m] of Object.entries(d.days)) days[dd] = { ...m, ...(days[dd] || {}) };
+          ops.push({ c, id, data: { ...cur, days } });
+        }
+      }
+    }
+    const done = () => { this.patch('settings', 'migr', { books: Date.now(), moved: ops.length }); };
+    if (!ops.length) { done(); return; }
+    this._batch(ops).then(done).finally(() => { this._migrating = false; });
   },
 
   // ---------- ما تعرضه الشاشات ----------
@@ -316,7 +377,12 @@ export const store = {
     try { localStorage.setItem(DEMO_KEY, JSON.stringify(this.raw)); }
     catch (e) { window.dispatchEvent(new CustomEvent('store-error', { detail: { code: 'quota' } })); }
   },
-  _ref(c, id) { return fb.fsM.doc(fb.db, 'users', this.uid, c, id); },
+  _ref(c, id) { return this._isShared(c) ? fb.fsM.doc(fb.db, SHARED[c], id) : fb.fsM.doc(fb.db, 'users', this.uid, c, id); },
+  // كل كتابة في السجل المشترك تحمل رقم (الصف · المادة) لتتحقق منه قواعد الحماية
+  _withPair(c, id, data) {
+    if (!this._isShared(c) || !data) return data;
+    const p = this._pairOf(c, id, data); return p ? { ...data, pair: p, classId: data.classId || p } : data;
+  },
   _toFs(o) {
     if (o === DEL) return fb.fsM.deleteField();
     if (isObj(o)) { const r = {}; for (const k of Object.keys(o)) r[k] = this._toFs(o[k]); return r; }
@@ -331,7 +397,7 @@ export const store = {
 
   // ---------- الكتابة (في بيانات المعلم الخاصة) ----------
   put(c, id, data) {
-    data = this._tag(c, id, data);
+    data = this._withPair(c, id, this._tag(c, id, data));
     if (this.mode === 'demo') { this.raw[c][id] = stripDel(clone(data)); this._saveDemo(); this.emit(); return; }
     fb.fsM.setDoc(this._ref(c, id), data).catch(e => this._err(e));
   },
@@ -341,7 +407,7 @@ export const store = {
       this.raw[c][id] = deepMerge(this.raw[c][id] || {}, obj);
       this._saveDemo(); this.emit(); return;
     }
-    fb.fsM.setDoc(this._ref(c, id), this._toFs(obj), { merge: true }).catch(e => this._err(e));
+    fb.fsM.setDoc(this._ref(c, id), this._toFs(this._withPair(c, id, obj)), { merge: true }).catch(e => this._err(e));
   },
   remove(c, id) {
     if (this.mode === 'demo') { delete this.raw[c][id]; this._saveDemo(); this.emit(); return; }
@@ -352,7 +418,7 @@ export const store = {
     this._batch(list.map(([c, id]) => ({ c, id, del: true })));
   },
   putMany(list) { // [{c,id,data}]
-    list = list.map(o => o.del ? o : { ...o, data: this._tag(o.c, o.id, o.data) });
+    list = list.map(o => o.del ? o : { ...o, data: this._withPair(o.c, o.id, this._tag(o.c, o.id, o.data)) });
     if (this.mode === 'demo') { list.forEach(({ c, id, data }) => this.raw[c][id] = clone(data)); this._saveDemo(); this.emit(); return; }
     this._batch(list);
   },
@@ -362,7 +428,7 @@ export const store = {
     for (let i = 0; i < ops.length; i += 400) {
       const b = fsM.writeBatch(db);
       for (const op of ops.slice(i, i + 400)) {
-        if (op.del) b.delete(this._ref(op.c, op.id)); else b.set(this._ref(op.c, op.id), op.data);
+        if (op.del) b.delete(this._ref(op.c, op.id)); else b.set(this._ref(op.c, op.id), this._withPair(op.c, op.id, op.data));
       }
       commits.push(b.commit().catch(e => this._err(e)));
     }
@@ -426,7 +492,7 @@ export const store = {
     if (this.mode === 'demo') { this.raw = next; this._saveDemo(); this.emit(); return Promise.resolve(); }
     const ops = [];
     for (const c of COLLS) {
-      for (const id of Object.keys(this.raw[c])) if (!next[c][id]) ops.push({ c, id, del: true });
+      if (!this._isShared(c)) for (const id of Object.keys(this.raw[c])) if (!next[c][id]) ops.push({ c, id, del: true });
       for (const [id, d] of Object.entries(next[c])) ops.push({ c, id, data: d });
     }
     // لا ننتظر تأكيد الخادم (قد يكون الجهاز غير متصل) — التغييرات تُطبَّق محلياً فوراً وتُرفع عند الاتصال

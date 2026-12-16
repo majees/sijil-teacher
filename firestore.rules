@@ -90,7 +90,29 @@ service cloud.firestore {
       }
     }
 
-    // ---------- سجل كل معلم الخاص (درجاته وحضوره وملاحظاته وإعداداته) ----------
+    // ---------- سجل (الصف · المادة) المشترك: الدرجات والحضور والملاحظات ----------
+    // يقرؤه ويكتبه من أُسند إليه ذلك الصف وتلك المادة، ومدير النظام
+    function canPair(p) { return active() && (me().role == 'admin' || p in me().pairs); }
+    match /bacts/{id} {
+      allow read: if canPair(resource.data.pair);
+      allow create: if canPair(request.resource.data.pair);
+      allow update: if canPair(resource.data.pair) && request.resource.data.pair == resource.data.pair;
+      allow delete: if canPair(resource.data.pair);
+    }
+    match /batt/{id} {
+      allow read: if canPair(resource.data.pair);
+      allow create: if canPair(request.resource.data.pair);
+      allow update: if canPair(resource.data.pair) && request.resource.data.pair == resource.data.pair;
+      allow delete: if canPair(resource.data.pair);
+    }
+    match /bnotes/{id} {
+      allow read: if canPair(resource.data.pair);
+      allow create: if canPair(request.resource.data.pair);
+      allow update: if canPair(resource.data.pair) && request.resource.data.pair == resource.data.pair;
+      allow delete: if canPair(resource.data.pair);
+    }
+
+    // ---------- سجل كل معلم الخاص (إعداداته ونسخه، والبيانات القديمة قبل السجل المشترك) ----------
     match /users/{staffId}/{document=**} {
       allow read, write: if active() && staffId == myId();
       allow read: if isAdmin();

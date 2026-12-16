@@ -275,6 +275,11 @@ export const publisher = {
   },
   build() {
     const st = store.state; const term = store.term(); const me = store.school.me;
+    // اسم معلم المادة في البوابة: عند نشر مدير النظام لصف أُسند لمعلم آخر يظهر اسم ذلك المعلم
+    const teacherOf = pid => {
+      if (store.isAdmin()) { const t = Object.values(store.school.staff).find(x => x.role !== 'admin' && x.active === true && (x.pairs || []).includes(pid)); if (t) return t.name; }
+      return me.name || '';
+    };
     const subs = Object.fromEntries((setup().subjects || []).map((x, i) => [x.id, { ...x, order: i }]));
     const out = [];
     for (const [pid, c] of Object.entries(st.classes)) {
@@ -291,7 +296,7 @@ export const publisher = {
         out.push({
           sid: s.id, subId: sc.subjectId, key: `${s.id}~${sc.subjectId}`,
           data: {
-            subject: sc.subjectName, order: subs[sc.subjectId]?.order ?? 0, teacher: me.name || '', cls: sc.className, term: term.id,
+            subject: sc.subjectName, order: subs[sc.subjectId]?.order ?? 0, teacher: teacherOf(pid), cls: sc.className, term: term.id,
             ca: caItems, caMax, caTotal: caItems.reduce((n, x) => n + (x.v || 0), 0), caGraded: caItems.some(x => x.v != null || x.s),
             ex: ex.map(a => ({ n: a.name, max: Number(a.max) || 0, date: a.date || '', ...cell(a, s.id) })),
             notes
