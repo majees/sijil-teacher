@@ -82,7 +82,7 @@ export async function makeXlsx(sheets, filename) { // sheets: [{name, rows:[[...
     if (s.cols) ws['!cols'] = s.cols.map(w => ({ wch: w }));
     X.utils.book_append_sheet(wb, ws, s.name.slice(0, 31).replace(/[\\/?*[\]:]/g, ' '));
   }
-  wb.Workbook = { Views: [{ RTL: true }] };
+  wb.Workbook = { Views: [{ RTL: true }], Sheets: sheets.map(s => ({ Hidden: s.name.startsWith('_') ? 1 : 0 })) };
   const out = X.write(wb, { bookType: 'xlsx', type: 'array' });
   return new File([out], filename, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }

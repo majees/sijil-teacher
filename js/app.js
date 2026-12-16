@@ -430,12 +430,12 @@ function gradeGrid(c) {
   const acts = actsOfKind(c.id, kind);
   if (!acts.length) return sub + (SCH() && kind === 'ca'
     ? empty('📋', 'لم يحدد مدير النظام أنشطة التقويم المستمر لهذه المادة بعد.')
-    : empty('📝', 'لا توجد أنشطة أو اختبارات بعد.<br>اضغط <b>+</b> لإضافة نشاط ثم ارصد الدرجات.'));
+    : empty('📝', 'لا توجد أنشطة أو اختبارات بعد.<br>اضغط <b>+</b> لإضافة نشاط ثم ارصد الدرجات، أو استوردها من Excel.', '<button class="btn sec" data-a="grades-import">📥 استيراد الدرجات من Excel</button>'));
   const nc = noteCounts(c.id);
   const isCA = SCH() && kind === 'ca';
   const caMax = acts.reduce((n, a) => n + (Number(a.max) || 0), 0);
   return sub + `<div class="gwrap" data-keep="gr-${c.id}-${kind}"><table class="sheet"><thead><tr>
-    <th class="nm hd"><div class="hd-in"><span>الطالب</span><button class="btn sm ghost" data-a="grades-export">📄 تصدير</button></div></th>
+    <th class="nm hd"><div class="hd-in"><span>الطالب</span><span><button class="btn sm ghost" data-a="grades-export">📄 تصدير</button><button class="btn sm ghost" data-a="grades-xl">📊 Excel</button></span></div></th>
     ${acts.map(a => `<th class="colh act" data-a="act-open" data-aid="${a.id}"><b class="an">${h(a.name)}</b><span class="m">${fmtN(Number(a.max))} درجات</span><span class="dn">${isCA ? '🔒' : a.date ? fmtD(a.date).slice(0, 5) : ''}</span></th>`).join('')}
     ${isCA ? `<th class="colh tot-h"><b class="an">المجموع</b><span class="m">من ${fmtN(caMax)}</span></th>` : ''}
     </tr></thead><tbody>${c.students.map((s, i) => {
@@ -445,7 +445,7 @@ function gradeGrid(c) {
         const g = a.grades[s.id]; let cls = 'none', txt = '—';
         if (g?.s) { cls = 'st-' + g.s; txt = GS[g.s].s; }
         else if (g?.v != null) { const max = Number(a.max) || 0; cls = pctClass(max ? (g.v / max) * 100 : 0) + (Number(g.v) > max ? ' over' : ''); txt = `${fmtN(g.v)} / ${fmtN(max)}`; }
-        return `<td><button class="cellb gr ${cls}" data-a="cell" data-sid="${s.id}" data-aid="${a.id}">${txt}</button></td>`; }).join('')}
+        return `<td><button class="cellb gr ${cls}" data-a="cell" data-sid="${s.id}" data-aid="${a.id}" data-r="${i}" data-c="${acts.indexOf(a)}">${txt}</button></td>`; }).join('')}
       ${isCA ? `<td><div class="cellb tot-c ${t.graded ? pctClass(caMax ? t.sum / caMax * 100 : 0) : 'none'}">${t.graded ? `<b>${fmtN(t.sum)}</b> / ${fmtN(caMax)}` : '—'}</div></td>` : ''}</tr>`;
     }).join('')}</tbody></table></div>`;
 }
@@ -1373,7 +1373,8 @@ function gradeCell(cid, aid, sid) {
     title: s.name,
     body: `<div class="muted small" style="margin-bottom:8px">${h(a.name)} — الدرجة العظمى ${fmtN(Number(a.max))}</div>
       <div class="field"><input id="gv" class="inp" inputmode="decimal" enterkeyhint="done" value="${st ? '' : h(fmtN(g.v))}" placeholder="الدرجة" style="font-size:1.4rem;text-align:center;font-weight:700"></div>
-      <div class="row" style="gap:6px">${['A', 'L', 'E'].map(k => `<button class="st-btn ${k} ${st === k ? 'on' : ''}" data-k="${k}" style="flex:1">${GS[k].s} · ${GS[k].l}</button>`).join('')}</div>`,
+      <div class="row" style="gap:6px">${['A', 'L', 'E'].map(k => `<button class="st-btn ${k} ${st === k ? 'on' : ''}" data-k="${k}" style="flex:1">${GS[k].s} · ${GS[k].l}</button>`).join('')}</div>
+      <p class="tiny muted kb-hint" style="margin:10px 0 0">لوحة المفاتيح: ↓ أو Enter حفظ والانتقال للطالب التالي · ↑ السابق · غ غائب · م متأخر · ع لا يستحق</p>`,
     foot: `<button class="btn sec" data-clear>مسح</button><button class="btn" data-save>حفظ</button>`,
     onMount: el => {
       const inp = el.querySelector('#gv'); setTimeout(() => inp.focus(), 250);
@@ -1382,17 +1383,169 @@ function gradeCell(cid, aid, sid) {
         el.querySelectorAll('[data-k]').forEach(x => x.classList.toggle('on', x.dataset.k === st));
         if (st) inp.value = '';
       });
-      const save = () => {
+      // dir: 0 حفظ فقط، 1 حفظ والانتقال للطالب التالي، -1 للسابق
+      const save = (dir = 0) => {
         const v = num(inp.value);
         if (inp.value.trim() && (v == null || v < 0)) { toast('أدخل رقماً صحيحاً', { err: true }); return; }
         if (v != null && st) st = null;
         if (v != null && v > Number(a.max)) toast('تنبيه: الدرجة أكبر من العظمى', { err: true });
-        setGrade(aid, sid, st ? { v: null, s: st } : v != null ? { v, s: null } : null);
-        closeModal();
+        const next = st ? { v: null, s: st } : v != null ? { v, s: null } : null;
+        const old = g.s ? { v: null, s: g.s } : g.v != null ? { v: g.v, s: null } : null;
+        if (JSON.stringify(next) !== JSON.stringify(old)) setGrade(aid, sid, next);
+        const i = c.students.findIndex(x => x.id === sid); const ns = dir ? c.students[i + dir] : null;
+        if (ns) closeModalThen(() => gradeCell(cid, aid, ns.id)); else { closeModal(); if (dir) setTimeout(() => focusCell(aid, sid), 350); }
       };
-      el.querySelector('[data-save]').onclick = save;
-      inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
+      el.querySelector('[data-save]').onclick = () => save();
+      inp.onkeydown = e => {
+        if (e.key === 'Enter') { e.preventDefault(); save(e.shiftKey ? -1 : 1); }
+        else if (e.key === 'ArrowDown') { e.preventDefault(); save(1); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); save(-1); }
+        else if (/^[aAغ]$/.test(e.key) || /^[lLم]$/.test(e.key) || /^[eEع]$/.test(e.key)) {
+          // اختصارات: غ/A غائب، م/L متأخر، ع/E لا يستحق
+          e.preventDefault(); const k = /^[aAغ]$/.test(e.key) ? 'A' : /^[lLم]$/.test(e.key) ? 'L' : 'E';
+          st = k; inp.value = ''; el.querySelectorAll('[data-k]').forEach(x => x.classList.toggle('on', x.dataset.k === st));
+        }
+      };
       el.querySelector('[data-clear]').onclick = () => { setGrade(aid, sid, null); closeModal(); };
+    }
+  });
+}
+
+// ---------- نموذج الدرجات في Excel (تنزيل واستيراد) ----------
+const XL_ST = { A: 'غ', L: 'م', E: 'مع' };
+const normNm = x => normDigits(String(x || '')).replace(/[ً-ْٰـ]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim().toLowerCase();
+// «اسم النشاط (من 10)» ← { name, max }
+function parseActHead(x) {
+  const t = String(x || '').replace(/\s+/g, ' ').trim();
+  const m = t.match(/^(.*?)\s*[(（]\s*(?:من|out of|\/)?\s*([\d٠-٩.,]+)\s*(?:درجات|درجة)?\s*[)）]\s*$/i);
+  return m ? { name: m[1].trim(), max: num(m[2]) } : { name: t, max: null };
+}
+// قيمة خانة ← درجة | حالة | فارغ | خطأ
+function parseCellVal(v) {
+  if (v == null || String(v).trim() === '') return { empty: true };
+  if (typeof v === 'number') return { v };
+  const t = normDigits(String(v)).trim();
+  if (/^(غ|غائب|غياب|a|abs|absent)$/i.test(t)) return { s: 'A' };
+  if (/^(م|متأخر|متاخر|تأخر|l|late)$/i.test(t)) return { s: 'L' };
+  if (/^(مع|ع|لا يستحق|لايستحق|e|ex|exempt)$/i.test(t)) return { s: 'E' };
+  if (/^[-—–ـ]+$/.test(t)) return { empty: true };
+  const n = num(t); return n == null || n < 0 ? { bad: String(v) } : { v: n };
+}
+function xlActs(cid) { return SCH() ? actsOfKind(cid, gradeKind()) : actsOf(cid); }
+async function gradesTemplate(cid) {
+  const c = getClass(cid); const acts = xlActs(cid);
+  if (!c.students.length) { toast('لا يوجد طلاب في هذا الصف', { err: true }); return; }
+  const kindName = SCH() ? (gradeKind() === 'ca' ? 'التقويم المستمر' : 'الأنشطة الإضافية') : 'الدرجات';
+  const head = ['م', 'اسم الطالب', ...acts.map(a => `${a.name} (من ${fmtN(Number(a.max))})`)];
+  if (!SCH() || gradeKind() === 'ex') head.push('نشاط جديد (من 10)');
+  const rows = [head, ...c.students.map((s, i) => [i + 1, s.name, ...acts.map(a => { const g = a.grades[s.id]; return !g ? '' : g.s ? XL_ST[g.s] : g.v != null ? Number(g.v) : ''; })])];
+  const help = [['طريقة الاستخدام'], [''],
+    ['1. اكتب الدرجات في ورقة «' + kindName + '» تحت كل نشاط، ولا تغيّر أسماء الطلاب.'],
+    ['2. الحالات: غ = غائب، م = متأخر، مع = لا يستحق (تُحسب صفراً).'],
+    ['3. الخانة الفارغة لا تغيّر شيئاً (إلا إذا اخترت مسح الفارغ عند الاستيراد).'],
+    [SCH() && gradeKind() === 'ca' ? '4. أنشطة التقويم المستمر ثابتة: لا تضف أعمدة جديدة.' : '4. لإضافة نشاط جديد اكتب اسمه في رأس عمود فارغ هكذا: اسم النشاط (من 10)'],
+    ['5. ثم من السجل: جدول الدرجات ← 📊 Excel ← استيراد الدرجات.']];
+  // ورقة مخفية بأرقام الطلاب والأنشطة لمطابقة دقيقة عند الاستيراد
+  const ids = [['sijil-grades', cid, ...acts.map(a => a.id)], ...c.students.map(s => [s.id, s.name])];
+  const f = await withBusy('جارٍ إنشاء الملف', () => makeXlsx([
+    { name: kindName, rows, cols: [5, 32, ...acts.map(() => 14), 16] },
+    { name: 'تعليمات', rows: help, cols: [90] },
+    { name: '_ids', rows: ids, cols: [24, 30] }], safeName(`نموذج ${kindName} ${c.name}`) + '.xlsx'));
+  if (f) fileReady(f);
+}
+async function gradesImport(cid) {
+  const f = await pickFile('.xlsx,.xls,.csv,.ods'); if (!f) return;
+  let wb;
+  try { await loadLib('xlsx'); const X = window.XLSX;
+    wb = /\.csv$/i.test(f.name) ? X.read(await f.text(), { type: 'string', raw: true }) : X.read(await f.arrayBuffer(), { type: 'array' });
+  } catch (e) { toast('تعذّرت قراءة الملف', { err: true }); return; }
+  const X = window.XLSX; const sheetRows = n => X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' });
+  const c = getClass(cid); const acts = xlActs(cid);
+  const canCreate = !SCH() || gradeKind() === 'ex';
+  // أرقام مخفية (إن كان الملف من نموذج السجل)
+  const idSheet = wb.SheetNames.includes('_ids') ? sheetRows('_ids') : null;
+  const idActs = idSheet && idSheet[0]?.[0] === 'sijil-grades' ? idSheet[0].slice(2) : null;
+  const idStud = idSheet ? Object.fromEntries(idSheet.slice(1).filter(r => r[0]).map(r => [normNm(r[1]), String(r[0])])) : {};
+  // أول ورقة فيها عمود «اسم الطالب»
+  let rows = null, hr = -1;
+  for (const n of wb.SheetNames.filter(n => n !== '_ids' && n !== 'تعليمات')) {
+    const r = sheetRows(n); const i = r.slice(0, 15).findIndex(row => row.some(v => /اسم|الطالب|name/i.test(String(v))));
+    if (i >= 0) { rows = r; hr = i; break; }
+  }
+  if (!rows) { toast('لم أجد عمود «اسم الطالب» في الملف', { err: true, ms: 4000 }); return; }
+  const head = rows[hr]; const nameCol = head.findIndex(v => /اسم|الطالب|name/i.test(String(v)));
+  // مطابقة الأعمدة بالأنشطة
+  const byName = new Map(acts.map(a => [normNm(a.name), a]));
+  const cols = []; const newCols = []; const skipped = [];
+  head.forEach((v, j) => {
+    if (j === nameCol || String(v).trim() === '' || /^(م|#|رقم|المجموع|النسبة|total)/i.test(String(v).trim())) return;
+    const p = parseActHead(v);
+    const byId = idActs && head === rows[hr] && idActs[j - 2] && acts.find(a => a.id === idActs[j - 2]) && normNm(acts.find(a => a.id === idActs[j - 2]).name) === normNm(p.name) ? acts.find(a => a.id === idActs[j - 2]) : null;
+    const a = byId || byName.get(normNm(p.name));
+    if (a) cols.push({ j, a });
+    else if (canCreate && p.name && p.max > 0 && rows.slice(hr + 1).some(r => !parseCellVal(r[j]).empty)) newCols.push({ j, name: p.name, max: p.max });
+    else skipped.push(String(v).trim());
+  });
+  // مطابقة الطلاب
+  const sByName = new Map(c.students.map(s => [normNm(s.name), s]));
+  const matched = []; const unknown = [];
+  for (const r of rows.slice(hr + 1)) {
+    const nm = String(r[nameCol] ?? '').trim(); if (!nm) continue;
+    const s = c.students.find(x => x.id === idStud[normNm(nm)]) || sByName.get(normNm(nm));
+    if (s) matched.push({ s, r }); else unknown.push(nm);
+  }
+  if (!cols.length && !newCols.length) { toast('لم أجد أعمدة أنشطة مطابقة في الملف', { err: true, ms: 4000 }); return; }
+  // حساب التغييرات
+  const plan = (clearEmpty) => {
+    const upd = {}; let n = 0; const bad = []; const over = [];
+    const add = (key, sid, g) => { (upd[key] = upd[key] || {})[sid] = g; n++; };
+    for (const { s, r } of matched) {
+      for (const { j, a } of cols) {
+        const x = parseCellVal(r[j]); const cur = a.grades[s.id];
+        if (x.bad) { bad.push(`${s.name}: ${x.bad}`); continue; }
+        if (x.empty) { if (clearEmpty && cur) add(a.id, s.id, DEL); continue; }
+        const g = x.s ? { v: null, s: x.s } : { v: x.v, s: null };
+        if (x.v != null && x.v > Number(a.max)) over.push(`${s.name} — ${a.name}: ${fmtN(x.v)}`);
+        if (cur && (cur.s || null) === g.s && (cur.s ? true : Number(cur.v) === g.v)) continue;
+        add(a.id, s.id, g);
+      }
+      for (const { j, name } of newCols) {
+        const x = parseCellVal(r[j]); if (x.bad) { bad.push(`${s.name}: ${x.bad}`); continue; } if (x.empty) continue;
+        add('new:' + j + ':' + name, s.id, x.s ? { v: null, s: x.s } : { v: x.v, s: null });
+      }
+    }
+    return { upd, n, bad, over };
+  };
+  const list = (t, arr) => arr.length ? `<details style="margin-top:6px"><summary class="small" style="color:var(--a)">${t} (${arr.length})</summary><div class="tiny muted">${arr.slice(0, 40).map(h).join('<br>')}${arr.length > 40 ? '<br>…' : ''}</div></details>` : '';
+  openModal({
+    title: 'استيراد الدرجات',
+    body: `<div class="small"><div>📄 ${h(f.name)}</div>
+      <div>👨‍🎓 الطلاب المطابقون: <b>${matched.length}</b> من ${c.students.length}</div>
+      <div>📝 الأنشطة: ${cols.map(x => `<span class="chip">${h(x.a.name)}</span>`).join(' ') || '—'}</div>
+      ${newCols.length ? `<div style="margin-top:4px">➕ أنشطة جديدة ستُنشأ: ${newCols.map(x => `<span class="chip">${h(x.name)} (${fmtN(x.max)})</span>`).join(' ')}</div>` : ''}</div>
+      ${list('طلاب في الملف غير موجودين في الصف (سيُتجاهلون)', unknown)}
+      ${list('أعمدة غير مطابقة (ستُتجاهل)', skipped)}
+      <label class="check" style="margin-top:10px"><input type="checkbox" id="xi-clear"> مسح الدرجات المرصودة التي تركتها فارغة في الملف</label>
+      <div id="xi-sum" class="card tight" style="margin:10px 0 0;padding:10px"></div>`,
+    foot: `<button class="btn sec" data-close>إلغاء</button><button class="btn" id="xi-go">استيراد</button>`,
+    onMount: el => {
+      const sum = el.querySelector('#xi-sum'), go = el.querySelector('#xi-go'), clr = el.querySelector('#xi-clear');
+      const show = () => { const p = plan(clr.checked);
+        sum.innerHTML = `<b>${p.n ? `سيتم تحديث ${p.n} من الدرجات` : 'لا توجد تغييرات — الدرجات في الملف مطابقة للسجل'}</b>${list('قيم غير مفهومة (ستُتجاهل)', p.bad)}${list('درجات أكبر من العظمى (ستُرصد كما هي)', p.over)}`;
+        go.disabled = !p.n; };
+      clr.onchange = show; show();
+      go.onclick = () => {
+        const p = plan(clr.checked); const puts = [];
+        let order = Math.max(0, ...actsOfKind(cid, 'ex').map(x => x.order ?? 0));
+        for (const [key, g] of Object.entries(p.upd)) {
+          if (key.startsWith('new:')) {
+            const nc = newCols.find(x => key === 'new:' + x.j + ':' + x.name);
+            puts.push({ c: 'activities', id: rid(), data: { classId: cid, name: nc.name, max: nc.max, date: today(), order: ++order, created: Date.now(), grades: Object.fromEntries(Object.entries(g).filter(([, v]) => v !== DEL)) } });
+          } else store.patch('activities', key, { grades: g });
+        }
+        if (puts.length) store.putMany(puts);
+        closeModal(); toast(`تم استيراد ${p.n} من الدرجات`, { ms: 3500 });
+      };
     }
   });
 }
@@ -1870,6 +2023,11 @@ const A = {
   'act-open': el => nav({ name: 'act', cid: CID(), aid: el.dataset.aid }),
   cell: el => gradeCell(CID(), el.dataset.aid, el.dataset.sid),
   'grades-export': () => exportGrades(CID()),
+  'grades-import': () => gradesImport(CID()),
+  'grades-xl': () => menu('Excel', [
+    { ic: '📤', t: 'تنزيل نموذج الدرجات (لتعبئته في Excel)', fn: () => gradesTemplate(CID()) },
+    { ic: '📥', t: 'استيراد الدرجات من ملف Excel', fn: () => gradesImport(CID()) }],
+    SCH() ? `تبويب ${gradeKind() === 'ca' ? 'التقويم المستمر' : 'الأنشطة الإضافية'}` : ''),
   'g-st': el => {
     const a = getAct(view.aid); const sid = el.dataset.sid, k = el.dataset.s; const cur = a.grades[sid] || {};
     setGrade(a.id, sid, cur.s === k ? null : { v: null, s: k });
@@ -1955,11 +2113,25 @@ document.addEventListener('change', e => {
     } else setS({ bdayNotify: false });
   }
 });
+// التنقل بلوحة المفاتيح في الحاسوب
+function focusCell(aid, sid) { const b = $(`.sheet [data-a="cell"][data-aid="${aid}"][data-sid="${sid}"]`); if (b) { b.focus(); b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } }
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Enter' || !e.target.classList?.contains('gin')) return;
-  e.preventDefault();
-  const all = $$('input.gin'); const i = all.indexOf(e.target);
-  if (all[i + 1]) { all[i + 1].focus(); all[i + 1].select(); } else e.target.blur();
+  const t = e.target;
+  // صفحة النشاط: Enter أو ↓ للطالب التالي، ↑ للسابق (الدرجة تُحفظ عند مغادرة الخانة)
+  if (t.classList?.contains('gin') && ['Enter', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+    e.preventDefault();
+    const all = $$('input.gin'); const i = all.indexOf(t); const j = e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey) ? i - 1 : i + 1;
+    if (all[j]) { all[j].focus(); all[j].select(); all[j].scrollIntoView({ block: 'nearest' }); } else t.blur();
+    return;
+  }
+  // جدول الدرجات: الأسهم تتنقل بين الخانات، وEnter يفتح الخانة للرصد
+  if (t.dataset?.a === 'cell' && t.dataset.r != null && ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+    e.preventDefault();
+    const r = +t.dataset.r + (e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0);
+    const c = +t.dataset.c + (e.key === 'ArrowLeft' ? 1 : e.key === 'ArrowRight' ? -1 : 0); // الجدول من اليمين لليسار
+    const b = $(`.sheet [data-a="cell"][data-r="${r}"][data-c="${c}"]`);
+    if (b) { b.focus(); b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+  }
 });
 document.addEventListener('focusin', e => { if (e.target.classList?.contains('gin')) setTimeout(() => e.target.select(), 0); });
 const AUTH_ERR = {
