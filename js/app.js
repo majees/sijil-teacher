@@ -14,6 +14,7 @@ import { pairId } from './store.js';
 const SCH = () => store.schoolMode();
 const ADMIN = () => store.isAdmin();
 const PORTAL_URL = 'https://majees.github.io/grades/';
+const APP_VERSION = '2.4 (سجل مشترك)';
 
 // ============ ثوابت ============
 const ATT = {
@@ -638,7 +639,7 @@ function vSettings() {
     <div class="row"><div class="grow"><b>${store.mode === 'demo' ? 'الوضع التجريبي' : h(store.username)}</b><div class="small">${syncBadge()}</div></div>
     <button class="btn sm sec" data-a="logout">${store.mode === 'demo' ? 'خروج' : 'تسجيل الخروج'}</button></div>
     <button class="btn sec block" style="margin-top:12px" data-a="install">📲 تثبيت التطبيق على الجوال</button>
-    <p class="muted tiny center" style="margin:10px 0 0">سجل الدرجات · الإصدار 2.0</p></div>
+    <p class="muted tiny center" style="margin:10px 0 0">سجل الدرجات · الإصدار ${APP_VERSION}</p></div>
   </div>`;
 }
 
@@ -658,7 +659,8 @@ function accountSection() {
     <div class="small" style="margin-top:8px">⏳ ${untilText(m)}</div>
     <div class="small muted" style="margin-top:6px">${cls.length ? 'صفوفي: ' + cls.map(c => h(c.name)).join('، ') : 'لا توجد صفوف مسندة'}</div>
     <div class="small muted" style="margin-top:4px">المدرسة: ${h(S().teacher?.school || '')} · ${h(curTerm()?.name || '')}</div>
-    <div class="row" style="margin-top:12px">${ADMIN() ? '<button class="btn grow" data-a="go" data-v="admin">🏫 إدارة المدرسة</button>' : ''}<button class="btn sec grow" data-a="pw-change">🔑 تغيير كلمة المرور</button></div></div>`;
+    <div class="row" style="margin-top:12px">${ADMIN() ? '<button class="btn grow" data-a="go" data-v="admin">🏫 إدارة المدرسة</button>' : ''}<button class="btn sec grow" data-a="pw-change">🔑 تغيير كلمة المرور</button></div>
+    <button class="btn ghost sm block" style="margin-top:8px" data-a="migrate-now">🔄 نقل درجاتي السابقة إلى السجل المشترك</button></div>`;
 }
 function publishSection() {
   const P = SC.publisher;
@@ -800,6 +802,9 @@ function admSchool() {
   <div class="sec-title">البوابة</div><div class="card">
     <p class="small" style="margin-top:0">رابط أولياء الأمور: <a href="${PORTAL_URL}" target="_blank" rel="noopener" dir="ltr">${PORTAL_URL}</a></p>
     <div class="row wrap" style="gap:6px"><button class="btn sm sec" data-a="adm-cards" data-id="">🖨️ بطاقات الدخول</button><button class="btn sm sec" data-a="adm-repair">🛠️ إصلاح صفحات الطلاب</button></div></div>
+  <div class="sec-title">الدرجات المرصودة قبل السجل المشترك</div><div class="card">
+    <p class="small muted" style="margin-top:0">تُنقل تلقائياً عند أول دخول لكل حساب. هذا الزر يعيد نقل ما في حسابك أنت يدوياً دون الكتابة فوق أي درجة موجودة. يضغطه كل معلم من حسابه عند الحاجة (من الإعدادات).</p>
+    <button class="btn sec block" data-a="migrate-now">🔄 نقل درجاتي السابقة إلى السجل المشترك</button></div>
   <div class="sec-title">نسخة من بيانات المدرسة</div><div class="card">
     <p class="small muted" style="margin-top:0">الصفوف والمواد والطلاب والأرقام السرية والحسابات في ملف واحد. (درجات كل معلم محفوظة في حسابه ونسخه الاحتياطية.)</p>
     <button class="btn sec block" data-a="adm-dump">${icon('download', 18)} تنزيل نسخة</button></div>`;
@@ -2165,6 +2170,7 @@ const A = {
   'cbk-save': cloudBackupSave, 'cbk-restore': el => cloudBackupRestore(el.dataset.id), 'cbk-del': el => cloudBackupDelete(el.dataset.id), 'cbk-reload': () => { bk.list = null; render(); },
   'pub-now': async () => { await SC.publisher.run(); toast(SC.publisher.status === 'error' ? SC.publisher.error : 'تم النشر في البوابة', { err: SC.publisher.status === 'error' }); render(); },
   'pw-change': changePassword,
+  'migrate-now': () => run('جارٍ نقل الدرجات', () => store.migrateNow(), n => n ? `تم نقل ${n} من السجلات إلى السجل المشترك` : 'لا توجد درجات سابقة تحتاج النقل — كل شيء في السجل المشترك'),
   'logout-now': async () => { SS.del('sj_unlock'); await store.logout(); location.reload(); },
   gk: el => setView({ gk: el.dataset.k }),
   ...ADM,

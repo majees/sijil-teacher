@@ -300,7 +300,7 @@ export const store = {
   // نقل لمرة واحدة: ما رُصد سابقاً في سجل المعلم الخاص ← السجل المشترك (دون الكتابة فوق درجات موجودة)
   _migrate() {
     if (this._migrating || this.mode !== 'cloud' || !this.school.me || this.lockReason()) return;
-    if (!this.serverLoaded.has('settings') || this.raw.settings.migr?.books) return;
+    if (!this.serverLoaded.has('settings') || (this.raw.settings.migr?.books && !this._forceMigrate)) return;
     if (!Object.keys(SHARED).every(c => this.privLoaded?.has(c) && this.serverLoaded.has(c))) return;
     this._migrating = true;
     const pairs = new Set(this.school.me.pairs || []); const ops = [];
@@ -319,9 +319,17 @@ export const store = {
         }
       }
     }
-    const done = () => { this.patch('settings', 'migr', { books: Date.now(), moved: ops.length }); };
-    if (!ops.length) { done(); return; }
+    const done = () => { this.patch('settings', 'migr', { books: Date.now(), moved: ops.length }); this._forceMigrate = false; this._migrateResult?.(ops.length); };
+    if (!ops.length) { done(); this._migrating = false; return; }
     this._batch(ops).then(done).finally(() => { this._migrating = false; });
+  },
+  // إعادة النقل يدوياً (آمنة: لا تكتب فوق درجات موجودة في السجل المشترك)
+  migrateNow() {
+    return new Promise((res, rej) => {
+      if (!Object.keys(SHARED).every(c => this.privLoaded?.has(c) && this.serverLoaded.has(c))) { rej(new Error('البيانات لم تُحمَّل بعد، انتظر قليلاً ثم حاول')); return; }
+      this._forceMigrate = true; this._migrateResult = res; this._migrating = false; this._migrate();
+      setTimeout(() => rej(new Error('تعذّر النقل — تحقق من الاتصال ومن نشر قواعد الحماية الجديدة')), 20000);
+    });
   },
 
   // ---------- ما تعرضه الشاشات ----------
