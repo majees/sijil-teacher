@@ -928,15 +928,17 @@ function studentReportHtml(sid, subs) {
   if (!subs.length) return head + info + '<p style="text-align:center;color:#666;margin:30px 0">لم تُرصد درجات لهذا الطالب بعد.</p>';
   const summary = `<h4>ملخص التقويم المستمر</h4><table><thead><tr><th>المادة</th><th>المعلم</th><th>المرصود</th><th>المجموع</th></tr></thead><tbody>
     ${subs.map(m => { const n = (m.ca || []).filter(a => a.v != null || a.s).length;
-      return `<tr><td class="n">${h(m.subject)}</td><td class="n">${h(m.teacher || '')}</td><td>${n} من ${(m.ca || []).length}</td><td class="tot">${m.caGraded ? fmtN(m.caTotal) : '—'} / ${fmtN(m.caMax)}</td></tr>`; }).join('')}</tbody></table>`;
+      return `<tr><td class="w">${h(m.subject)}</td><td class="w">${h(m.teacher || '')}</td><td>${n} من ${(m.ca || []).length}</td><td class="tot">${m.caGraded ? fmtN(m.caTotal) : '—'} / ${fmtN(m.caMax)}</td></tr>`; }).join('')}</tbody></table>`;
+  // كل مادة: جدولان عموديان متجاوران (لا يتجاوزان عرض الصفحة مهما كثرت الأنشطة)
+  const vt = (title, list, total) => `<table><thead><tr><th>${title}</th><th style="width:22%">الدرجة</th><th style="width:15%">من</th></tr></thead><tbody>
+    ${list.map(a => `<tr><td class="w">${h(a.n)}</td>${rptCell(a)}<td>${fmtN(a.max)}</td></tr>`).join('')}${total || ''}</tbody></table>`;
   const detail = subs.map(m => {
     const notes = new Map();
     for (const n of m.notes || []) { const k = n.t + '|' + n.x; const g = notes.get(k) || { t: n.t, x: n.x, c: 0 }; g.c++; notes.set(k, g); }
+    const ca = (m.ca || []).length ? vt('التقويم المستمر', m.ca, `<tr class="tot"><td class="w">المجموع</td><td>${m.caGraded ? fmtN(m.caTotal) : '—'}</td><td>${fmtN(m.caMax)}</td></tr>`) : '';
+    const ex = (m.ex || []).length ? vt('الأنشطة الإضافية', m.ex) : '';
     return `<div style="page-break-inside:avoid"><h4>${h(m.subject)}${m.teacher ? ` <span style="color:#555;font-weight:400;font-size:11px">— المعلم: ${h(m.teacher)}</span>` : ''}</h4>
-      ${(m.ca || []).length ? `<table><thead><tr><th>التقويم المستمر</th>${m.ca.map(a => `<th>${h(a.n)}<br><small>(${fmtN(a.max)})</small></th>`).join('')}<th>المجموع<br><small>(${fmtN(m.caMax)})</small></th></tr></thead>
-        <tbody><tr><td class="n">الدرجة</td>${m.ca.map(rptCell).join('')}<td class="tot">${m.caGraded ? fmtN(m.caTotal) : '—'}</td></tr></tbody></table>` : ''}
-      ${(m.ex || []).length ? `<table><thead><tr><th>الأنشطة الإضافية</th>${m.ex.map(a => `<th>${h(a.n)}<br><small>(${fmtN(a.max)})</small></th>`).join('')}</tr></thead>
-        <tbody><tr><td class="n">الدرجة</td>${m.ex.map(rptCell).join('')}</tr></tbody></table>` : ''}
+      <div class="cols">${ca}${ex}</div>
       ${notes.size ? `<div style="font-size:11px;margin:-2px 0 6px"><b>الملاحظات:</b> ${[...notes.values()].map(n => `${n.t === 'imp' ? '✋' : '👍'} ${h(n.x)}${n.c > 1 ? ` (×${n.c})` : ''}`).join(' · ')}</div>` : ''}</div>`;
   }).join('');
   return head + info + summary + detail +

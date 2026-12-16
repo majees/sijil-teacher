@@ -2,7 +2,10 @@
 import { h, loadLib, openModal, closeModalThen, toast, fmtD, today } from './util.js';
 
 const PDF_CSS = `
-.pdf-doc{font-family:Tajawal,Arial,sans-serif;color:#111;direction:rtl;font-size:12px;line-height:1.45;width:100%;background:#fff}
+.pdf-doc{font-family:Tajawal,Arial,sans-serif;color:#111;direction:rtl;font-size:12px;line-height:1.45;width:100%;box-sizing:border-box;padding:0 5mm;background:#fff;overflow-wrap:anywhere}
+.pdf-doc table{max-width:100%}
+.pdf-doc .cols{display:flex;gap:8px;align-items:flex-start}.pdf-doc .cols>table{flex:1;min-width:0}
+.pdf-doc td.w{text-align:right;white-space:normal}
 .pdf-doc *{letter-spacing:0!important}
 .pdf-head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f766e;padding-bottom:8px;margin-bottom:10px;gap:10px}
 .pdf-head .c{text-align:center;flex:1}
@@ -62,15 +65,22 @@ export async function makePdf(innerHtml, filename, { landscape = false } = {}) {
   holder.innerHTML = `<style>${PDF_CSS}</style><div class="pdf-doc">${innerHtml}</div>`;
   splitForCanvas(holder.querySelector('.pdf-doc'));
   const opt = {
-    margin: [8, 8, 10, 8],
+    margin: [8, 3, 10, 3], // الهامش الجانبي داخل .pdf-doc نفسه (حماية من انزياح الرسم في الصفحات العربية)
     filename,
     image: { type: 'jpeg', quality: 0.96 },
-    html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+    html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0 },
     jsPDF: { unit: 'mm', format: 'a4', orientation: landscape ? 'landscape' : 'portrait' },
     pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' }
   };
-  const blob = await window.html2pdf().set(opt).from(holder).outputPdf('blob');
-  return new File([blob], filename, { type: 'application/pdf' });
+  // شريط التمرير في الصفحات العربية يكون على اليسار، فيُزيح الرسم ويقص الجانب الأيمن؛ نخفيه أثناء الإنشاء
+  const de = document.documentElement; const prev = [de.style.overflow, document.body.style.overflow, window.scrollX, window.scrollY];
+  de.style.overflow = 'hidden'; document.body.style.overflow = 'hidden'; window.scrollTo(0, 0);
+  try {
+    const blob = await window.html2pdf().set(opt).from(holder).outputPdf('blob');
+    return new File([blob], filename, { type: 'application/pdf' });
+  } finally {
+    de.style.overflow = prev[0]; document.body.style.overflow = prev[1]; window.scrollTo(prev[2], prev[3]);
+  }
 }
 
 export async function makeXlsx(sheets, filename) { // sheets: [{name, rows:[[...]], cols:[widths]}]
