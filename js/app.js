@@ -756,8 +756,20 @@ function admSubjects() {
         <button class="mini-btn" data-a="adm-sub-move" data-id="${x.id}" data-d="1" ${i === subs.length - 1 ? 'disabled style="opacity:.3"' : ''}>${icon('down', 16)}</button>
         <button class="mini-btn" data-a="adm-sub-edit" data-id="${x.id}" aria-label="تعديل">${icon('edit', 16)}</button>
         <button class="mini-btn" data-a="adm-sub-del" data-id="${x.id}" style="color:var(--a)" aria-label="حذف">${icon('trash', 16)}</button></div>
-        <div class="chips" style="margin-top:8px">${(x.ca || []).map(a => `<span class="chip">${h(a.name)} <b>${fmtN(a.max)}</b></span>`).join('') || '<span class="muted small">لا توجد أنشطة تقويم بعد</span>'}</div></div>`; }).join('')}
+        <div class="tags" style="margin-top:8px">${(x.ca || []).map(a => `<span class="tag">${h(a.name)} <b>${fmtN(a.max)}</b></span>`).join('') || '<span class="muted small">لا توجد أنشطة تقويم بعد</span>'}</div></div>`; }).join('')}
     <button class="btn block" data-a="adm-sub-edit" data-id="">${icon('plus', 18)} مادة جديدة</button>`;
+}
+// إسنادات المعلم مجمّعة حسب المادة: «اللغة العربية: 7/1 · 7/2 · 7/3»
+function pairsSummary(pairs) {
+  if (!pairs.length) return '<div class="small muted" style="margin-top:6px">لا توجد صفوف مسندة</div>';
+  const st = setupNow(); const by = new Map();
+  for (const p of pairs) {
+    const [c, x] = p.split('~'); const ci = st.classes.findIndex(k => k.id === c), xi = st.subjects.findIndex(k => k.id === x);
+    if (ci < 0 || xi < 0) continue;
+    if (!by.has(xi)) by.set(xi, []); by.get(xi).push(ci);
+  }
+  return `<div class="assign">${[...by.entries()].sort((a, b) => a[0] - b[0]).map(([xi, cis]) =>
+    `<div><b>${h(st.subjects[xi].name)}:</b> <span>${cis.sort((a, b) => a - b).map(ci => `<span class="tag">${h(st.classes[ci].name)}</span>`).join(' ')}</span></div>`).join('')}</div>`;
 }
 function admStaff() {
   const list = staffList();
@@ -766,7 +778,7 @@ function admStaff() {
       return `<div class="card"><div class="row"><div class="grow"><b>${h(m.name)}</b> <span class="tiny muted" dir="ltr">${h(m.username)}</span>
           <div class="tiny muted">${untilText(m)}</div></div>
         <span class="pill ${k === 'on' ? 'p' : 'a'}">${l}</span>${m.role === 'admin' ? '<span class="pill">مدير</span>' : ''}</div>
-        <div class="small" style="margin-top:6px">${(m.pairs || []).length ? (m.pairs || []).map(p => `<span class="chip" style="margin:2px">${h(pairLabel(p))}</span>`).join('') : '<span class="muted">لا توجد صفوف مسندة</span>'}</div>
+        ${pairsSummary(m.pairs || [])}
         <div class="row wrap" style="margin-top:10px;gap:6px">
           <button class="btn sm" data-a="adm-staff-edit" data-id="${m.id}">${icon('edit', 16)} الصفوف والمدة</button>
           <button class="btn sm sec" data-a="adm-staff-pw" data-id="${m.id}">🔑 كلمة مرور جديدة</button>
@@ -1581,8 +1593,8 @@ async function gradesImport(cid) {
     title: 'استيراد الدرجات',
     body: `<div class="small"><div>📄 ${h(f.name)}</div>
       <div>👨‍🎓 الطلاب المطابقون: <b>${matched.length}</b> من ${c.students.length}</div>
-      <div>📝 الأنشطة: ${cols.map(x => `<span class="chip">${h(x.a.name)}</span>`).join(' ') || '—'}</div>
-      ${newCols.length ? `<div style="margin-top:4px">➕ أنشطة جديدة ستُنشأ: ${newCols.map(x => `<span class="chip">${h(x.name)} (${fmtN(x.max)})</span>`).join(' ')}</div>` : ''}</div>
+      <div>📝 الأنشطة: ${cols.map(x => `<span class="tag">${h(x.a.name)}</span>`).join(' ') || '—'}</div>
+      ${newCols.length ? `<div style="margin-top:4px">➕ أنشطة جديدة ستُنشأ: ${newCols.map(x => `<span class="tag">${h(x.name)} (${fmtN(x.max)})</span>`).join(' ')}</div>` : ''}</div>
       ${list('طلاب في الملف غير موجودين في الصف (سيُتجاهلون)', unknown)}
       ${list('أعمدة غير مطابقة (ستُتجاهل)', skipped)}
       <label class="check" style="margin-top:10px"><input type="checkbox" id="xi-clear"> مسح الدرجات المرصودة التي تركتها فارغة في الملف</label>

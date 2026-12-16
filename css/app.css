@@ -265,3 +265,10 @@ table.preview select{width:100%;font-size:.78rem;padding:3px;border-radius:6px;b
 .sheet .tot-c { font-size: .95rem; cursor: default; }
 .sheet .tot-c b { font-size: 1.05rem; }
 .hidden { display: none !important; }
+/* وسوم نصية صغيرة (الصفوف المسندة، أنشطة التقويم) */
+.tag{display:inline-block;white-space:nowrap;line-height:1.5;padding:1px 9px;margin:2px 0 2px 3px;border-radius:999px;background:var(--pr-xl);color:var(--pr-d);font-size:.82rem;font-weight:700;vertical-align:middle}
+.tag b{font-weight:800;opacity:.8;margin-inline-start:3px}
+.tags{display:flex;flex-wrap:wrap;gap:4px}
+.assign{margin-top:8px;display:grid;gap:5px;font-size:.88rem}
+.assign>div{line-height:1.9}
+.assign b{color:var(--tx);margin-inline-end:4px}
