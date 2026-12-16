@@ -14,7 +14,7 @@ import { pairId } from './store.js';
 const SCH = () => store.schoolMode();
 const ADMIN = () => store.isAdmin();
 const PORTAL_URL = 'https://majees.github.io/grades/';
-const APP_VERSION = '2.4 (سجل مشترك)';
+const APP_VERSION = '2.5 (فصل التقويم المستمر في تقرير الطالب)';
 
 // ============ ثوابت ============
 const ATT = {
@@ -1695,17 +1695,27 @@ function gradesXlsx(c, acts, o) {
 }
 
 // ---------- تقرير الطالب ----------
+// جدول درجات بمجموعه الخاص (التقويم المستمر بلا عمود تاريخ لأن أنشطته بلا تواريخ)
+function reportGradesTable(title, list, sid, { dates = true } = {}) {
+  if (!list.length) return '';
+  const t = totalOf(list, sid); const cls = { 'g-a': 'ga', 'g-l': 'gl', 'g-e': 'ge' };
+  return `<div style="page-break-inside:avoid"><h4>${title}</h4><table><thead><tr><th>النشاط / الاختبار</th>${dates ? '<th style="width:18%">التاريخ</th>' : ''}<th style="width:18%">الدرجة العظمى</th><th style="width:22%">درجة الطالب</th></tr></thead><tbody>
+    ${list.map(x => { const v = cellView(x.grades[sid]); return `<tr><td class="w">${h(x.name)}</td>${dates ? `<td>${x.date ? fmtD(x.date) : ''}</td>` : ''}<td>${fmtN(Number(x.max))}</td><td class="${cls[v.c] || ''}">${h(v.t) || '—'}</td></tr>`; }).join('')}
+    <tr class="tot"><td class="w">المجموع</td>${dates ? '<td></td>' : ''}<td>${fmtN(t.mx)}</td><td>${t.graded ? `${fmtN(t.sum)}${t.pct == null ? '' : ` — ${fmtN(t.pct)}%`}` : '—'}</td></tr></tbody></table></div>`;
+}
 function studentPdf(cid, sid) {
-  const c = getClass(cid); const s = studentOf(c, sid); const acts = actsOf(cid); const tot = totalOf(acts, sid);
+  const c = getClass(cid); const s = studentOf(c, sid); const acts = actsOf(cid);
   const a = attStats(cid).get(sid); const notes = notesOf(cid, sid); const tl = termLabel(c.y, c.t);
+  // في وضع المدرسة: التقويم المستمر منفصل عن الأنشطة الإضافية، ولكل منهما مجموعه
+  const gradesHtml = SCH()
+    ? reportGradesTable('التقويم المستمر', actsOfKind(cid, 'ca'), sid, { dates: false }) + reportGradesTable('الأنشطة الإضافية', actsOfKind(cid, 'ex'), sid)
+    : reportGradesTable('الدرجات', acts, sid);
   const body = pdfHeader(S().teacher || {}, 'تقرير الطالب', { sub: s.name, ...tl }) +
     `<table class="kv"><tr><td>اسم الطالب</td><td>${h(s.name)}</td><td>الصف</td><td>${h(c.name)}</td></tr>
      <tr><td>تاريخ الميلاد</td><td>${s.birth ? fmtD(s.birth) : '—'}</td><td>هاتف ولي الأمر</td><td dir="ltr">${h(s.phone || '—')}</td></tr></table>
     <h4>الحضور</h4><table><tr><th>حاضر</th><th>غائب</th><th>متأخر</th><th>غياب بعذر</th></tr><tr><td>${a.P}</td><td class="ga">${a.A}</td><td class="gl">${a.L}</td><td>${a.E}</td></tr></table>
     ${a.dates.A.length ? `<div style="font-size:11px">أيام الغياب: ${a.dates.A.map(fmtD).join('، ')}</div>` : ''}
-    ${acts.length ? `<h4>الدرجات</h4><table><thead><tr><th>النشاط / الاختبار</th><th>التاريخ</th><th>الدرجة العظمى</th><th>درجة الطالب</th></tr></thead><tbody>
-      ${acts.map(x => { const v = cellView(x.grades[sid]); return `<tr><td class="n">${h(x.name)}</td><td>${x.date ? fmtD(x.date) : ''}</td><td>${fmtN(Number(x.max))}</td><td class="${{ 'g-a': 'ga', 'g-l': 'gl', 'g-e': 'ge' }[v.c] || ''}">${h(v.t) || '—'}</td></tr>`; }).join('')}
-      <tr class="tot"><td class="n">المجموع</td><td></td><td>${fmtN(tot.mx)}</td><td>${fmtN(tot.sum)}${tot.pct == null ? '' : ` — ${fmtN(tot.pct)}%`}</td></tr></tbody></table>` : ''}
+    ${gradesHtml}
     ${notes.length ? `<h4>الملاحظات والنقاط</h4><table><thead><tr><th>التاريخ</th><th>النوع</th><th>الملاحظة</th><th>النقاط</th></tr></thead><tbody>
       ${notes.map(n => `<tr><td>${fmtD(n.date)}</td><td>${n.type === 'pos' ? 'إيجابية' : 'تحتاج تحسين'}</td><td class="n" style="white-space:normal">${h(n.text)}</td><td class="${n.type === 'pos' ? '' : 'ga'}" dir="ltr">${fmtSigned(signedPts(n))}</td></tr>`).join('')}
       <tr class="tot"><td colspan="3" class="n">مجموع النقاط</td><td dir="ltr">${fmtSigned(notes.reduce((x, n) => x + signedPts(n), 0))}</td></tr></tbody></table>` : ''}
