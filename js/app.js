@@ -690,6 +690,7 @@ const studentsOfClass = cid => Object.entries(SD().students).map(([id, x]) => ({
   .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name, 'ar'));
 const staffList = () => Object.entries(SD().staff).map(([id, x]) => ({ id, ...x }))
   .sort((a, b) => (a.role === 'admin' ? 0 : 1) - (b.role === 'admin' ? 0 : 1) || String(a.name).localeCompare(String(b.name), 'ar'));
+const staffOf = id => SD().staff[id] ? { id, ...SD().staff[id] } : null;
 const pairLabel = p => { const [c, x] = p.split('~'); const st = setupNow(); return `${st.classes.find(k => k.id === c)?.name || '?'} ${st.subjects.find(k => k.id === x)?.name || '?'}`; };
 function staffState(m) {
   if (m.active !== true) return ['off', 'موقوف'];
@@ -781,6 +782,7 @@ function admStaff() {
         ${pairsSummary(m.pairs || [])}
         <div class="row wrap" style="margin-top:10px;gap:6px">
           <button class="btn sm" data-a="adm-staff-edit" data-id="${m.id}">${icon('edit', 16)} الصفوف والمدة</button>
+          <button class="btn sm sec" data-a="adm-staff-show" data-id="${m.id}">👁️ بيانات الدخول</button>
           <button class="btn sm sec" data-a="adm-staff-pw" data-id="${m.id}">🔑 كلمة مرور جديدة</button>
           ${m.id === store.uid ? '' : `<button class="btn sm sec" data-a="adm-staff-toggle" data-id="${m.id}">${m.active === true ? '⏸ إيقاف' : '▶ تفعيل'}</button>
           <button class="btn sm ghost" style="color:var(--a)" data-a="adm-staff-del" data-id="${m.id}">${icon('trash', 16)}</button>`}</div></div>`; }).join('')}
@@ -894,9 +896,9 @@ function staffEditor(id) {
     }
   });
 }
-function credsBox(name, user, pass) {
+function credsBox(name, user, pass, note = '') {
   const text = `السلام عليكم ${name}\nبيانات دخولك إلى سجل الدرجات:\nالرابط: ${location.origin + location.pathname}\nاسم المستخدم: ${user}\nكلمة المرور: ${pass}`;
-  openModal({ title: 'بيانات الدخول', body: `<p class="small">أرسلها للمعلم. لن تظهر كلمة المرور مرة أخرى.</p><pre style="white-space:pre-wrap;background:var(--card2);padding:12px;border-radius:12px;direction:rtl">${h(text)}</pre>`,
+  openModal({ title: 'بيانات الدخول', body: `<p class="small">${note ? h(note) + '. ' : ''}أرسلها للمعلم، ويمكنك الرجوع إليها لاحقاً من «👁️ بيانات الدخول».</p><pre style="white-space:pre-wrap;background:var(--card2);padding:12px;border-radius:12px;direction:rtl">${h(text)}</pre>`,
     foot: `<button class="btn sec" data-copy>نسخ</button><a class="btn" style="background:#128c7e" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(text)}">واتساب</a>`,
     onMount: el => el.querySelector('[data-copy]').onclick = () => { navigator.clipboard?.writeText(text); toast('تم النسخ'); } });
 }
@@ -1008,11 +1010,21 @@ const ADM = {
   'adm-sub-del': async el => { const x = setupNow().subjects.find(k => k.id === el.dataset.id);
     if (await confirmBox({ title: 'حذف المادة', msg: `حذف مادة <b>${h(x.name)}</b>؟ يُلغى إسنادها للمعلمين وتختفي أنشطة تقويمها من سجلاتهم.`, ok: 'حذف', danger: true })) run('جارٍ الحذف', () => SC.deleteSubject(x.id), 'تم حذف المادة'); },
   'adm-staff-edit': el => staffEditor(el.dataset.id || null),
-  'adm-staff-pw': async el => { const m = SD().staff[el.dataset.id];
+  'adm-staff-pw': async el => { const m = staffOf(el.dataset.id);
     const r = await formBox({ title: `كلمة مرور جديدة — ${m.name}`, fields: [{ k: 'p', label: 'كلمة المرور الجديدة', value: Math.random().toString(36).slice(2, 8), required: true }], extra: '<p class="tiny muted">يبقى اسم المستخدم كما هو وتبقى كل بيانات المعلم، وتتوقف كلمة المرور القديمة.</p>' });
     if (r && await run('جارٍ التغيير', () => SC.resetPassword(m.id, r.p))) credsBox(m.name, m.username, r.p); },
-  'adm-staff-toggle': el => { const m = SD().staff[el.dataset.id]; run('جارٍ الحفظ', () => SC.updateStaff(m.id, { active: m.active !== true }), m.active === true ? 'تم إيقاف الحساب' : 'تم تفعيل الحساب'); },
-  'adm-staff-del': async el => { const m = SD().staff[el.dataset.id];
+  'adm-staff-show': async el => {
+    const m = staffOf(el.dataset.id);
+    const c = await run('جارٍ التحميل', () => SC.getCred(m.id));
+    if (c === null) return; // تعذّر التحميل (ظهرت رسالة الخطأ)
+    if (c === true || !c.pass) {
+      const ok = await confirmBox({ title: 'كلمة المرور غير محفوظة', msg: `لم تُحفظ كلمة مرور <b>${h(m.name)}</b> (الحساب أُنشئ قبل إضافة هذه الخاصية). هل تريد تعيين كلمة مرور جديدة الآن؟`, ok: 'تعيين كلمة جديدة' });
+      if (ok) ADM['adm-staff-pw'](el); return;
+    }
+    credsBox(m.name, m.username, c.pass, `${c.by === 'self' ? 'غيّرها المعلم بنفسه' : 'عيّنها مدير النظام'} — ${fmtD(ymd(new Date(c.at)))}`);
+  },
+  'adm-staff-toggle': el => { const m = staffOf(el.dataset.id); run('جارٍ الحفظ', () => SC.updateStaff(m.id, { active: m.active !== true }), m.active === true ? 'تم إيقاف الحساب' : 'تم تفعيل الحساب'); },
+  'adm-staff-del': async el => { const m = staffOf(el.dataset.id);
     if (await confirmBox({ title: 'حذف الحساب', msg: `حذف حساب <b>${h(m.name)}</b>؟ لن يستطيع الدخول. (للإيقاف المؤقت استخدم «إيقاف» بدلاً من ذلك.)`, ok: 'حذف', danger: true })) run('جارٍ الحذف', () => SC.deleteStaff(m.id), 'تم حذف الحساب'); },
   'adm-school-save': () => { const st = setupNow();
     run('جارٍ الحفظ', () => SC.saveSetup({ school: $('#sc-name').value.trim(), year: $('#sc-year').value.trim(), term: { ...st.term, name: $('#sc-term').value.trim() } }), 'تم الحفظ'); },

@@ -138,6 +138,7 @@ export const store = {
     b.set(fsM.doc(db, 'logins', u), { v: 0 });
     await b.commit();
     await fsM.setDoc(fsM.doc(db, 'school', 'setup'), { school, year, term, classes: [], subjects: [] });
+    await fsM.setDoc(fsM.doc(db, 'users', uid, 'secret', 'cred'), { pass, by: 'self', at: Date.now() }).catch(() => { });
     return uid;
   },
   async verifyPassword(pass) {
@@ -152,6 +153,13 @@ export const store = {
     const user = auth.currentUser;
     await authM.reauthenticateWithCredential(user, authM.EmailAuthProvider.credential(user.email, oldPass));
     await authM.updatePassword(user, newPass);
+    await this.saveCred(this.uid, newPass, 'self').catch(e => console.warn(e));
+  },
+  // نسخة من كلمة المرور يقرؤها مدير النظام فقط (Firebase لا يسمح باسترجاع كلمات المرور)
+  // مكانها خارج البيانات التي تُزامن وتُنسخ احتياطياً
+  async saveCred(staffId, pass, by) {
+    const { fsM, db } = await loadFirebase();
+    await fsM.setDoc(fsM.doc(db, 'users', staffId, 'secret', 'cred'), { pass: String(pass), by, at: Date.now() });
   },
   async logout() {
     this._unsubs.forEach(u => u()); this._unsubs = [];

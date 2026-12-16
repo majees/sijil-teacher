@@ -215,7 +215,8 @@ export async function createStaff({ name, username, pass, role = 'teacher', unti
   await commit([
     b => b.set(ref('staff', uid), { uid, username: u, name: clean(name), role, active: true, until: role === 'admin' ? null : untilTs(until), pairs, classes: classesOf(pairs), created: Date.now() }),
     b => b.set(ref('uidmap', uid), { staff: uid }),
-    b => b.set(ref('logins', u), { v })
+    b => b.set(ref('logins', u), { v }),
+    b => b.set(ref('users', uid, 'secret', 'cred'), { pass: String(pass), by: 'admin', at: Date.now() })
   ]);
   return uid;
 }
@@ -235,13 +236,20 @@ export async function resetPassword(id, pass) {
   await commit([
     b => b.set(ref('uidmap', uid), { staff: id }),
     b => b.set(ref('logins', st.username), { v }),
-    b => b.update(ref('staff', id), { uid })
+    b => b.update(ref('staff', id), { uid }),
+    b => b.set(ref('users', id, 'secret', 'cred'), { pass: String(pass), by: 'admin', at: Date.now() })
   ]);
 }
 export async function deleteStaff(id) {
   const st = store.school.staff[id]; if (!st) return;
   if (id === store.uid) throw new Error('لا يمكن حذف حسابك أنت');
   await commit([b => b.delete(ref('staff', id))]);
+}
+
+// كلمة المرور الحالية المحفوظة لحساب (null إن لم تُحفظ)
+export async function getCred(id) {
+  const d = await F().fsM.getDoc(ref('users', id, 'secret', 'cred'));
+  return d.exists() ? d.data() : null;
 }
 
 // ================= تنزيل نسخة من بيانات المدرسة =================
