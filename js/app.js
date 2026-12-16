@@ -513,7 +513,7 @@ function vStudent() {
   const nb = nextBday(s.birth); const notes = notesOf(c.id, s.id); const T = { pos: tplItems('pos'), imp: tplItems('imp') };
   const myPts = notes.reduce((n, x) => n + signedPts(x), 0);
   const canEdit = !SCH() || ADMIN();
-  return top({ title: s.name, sub: c.name, back: true, right: canEdit ? `<button class="icon-btn" data-a="${SCH() ? 'adm-st-edit' : 'st-edit'}" data-sid="${s.id}" aria-label="تعديل">${icon('edit')}</button>` : '' }) +
+  return top({ title: s.name, sub: c.name, back: true, right: (SCH() && ADMIN() ? `<button class="icon-btn" data-a="adm-st-report" data-sid="${s.id}" aria-label="التقرير الشامل"><span class="emo">📑</span></button>` : '') + (canEdit ? `<button class="icon-btn" data-a="${SCH() ? 'adm-st-edit' : 'st-edit'}" data-sid="${s.id}" aria-label="تعديل">${icon('edit')}</button>` : '') }) +
   `<div class="page">
     <div class="card"><div class="profile-head">
       ${canEdit ? `<button data-a="photo" aria-label="تغيير الصورة" style="position:relative">${avatar(s, 'lg')}<span style="position:absolute;bottom:-2px;left:-2px;background:var(--card);border-radius:50%;width:28px;height:28px;display:grid;place-items:center;box-shadow:var(--sh)">📷</span></button>` : avatar(s, 'lg')}
@@ -737,7 +737,8 @@ function vAdminClass(cid) {
   const teach = staffList().flatMap(m => (m.pairs || []).filter(p => p.startsWith(cid + '~')).map(p => `${setupNow().subjects.find(x => x.id === p.split('~')[1])?.name || ''}: ${m.name}`));
   return top({ title: `طلاب الصف ${c.name}`, sub: `${list.length} طالب`, back: true }) + `<div class="page">
     <div class="toolbar"><button class="btn sm" data-a="adm-st-add">➕ طالب</button><button class="btn sm sec" data-a="adm-st-import">📥 استيراد</button>
-      <button class="btn sm sec" data-a="adm-st-az">🔤 ترتيب أبجدي</button><button class="btn sm sec" data-a="adm-cards" data-id="${cid}">🖨️ بطاقات الدخول</button></div>
+      <button class="btn sm sec" data-a="adm-st-az">🔤 ترتيب أبجدي</button><button class="btn sm sec" data-a="adm-cards" data-id="${cid}">🖨️ بطاقات الدخول</button>
+      <button class="btn sm sec" data-a="adm-reports">📑 تقارير الطلاب</button></div>
     ${teach.length ? `<p class="tiny muted" style="margin:0 4px 8px">المعلمون: ${teach.map(h).join(' · ')}</p>` : '<p class="tiny muted" style="margin:0 4px 8px">لم يُسند هذا الصف لأي معلم بعد (من تبويب المعلمين).</p>'}
     ${list.length ? `<div class="card tight list">${list.map((x, i) => `<div class="item"><span class="idx">${i + 1}</span>
       <button class="avb" data-a="cam" data-sid="${x.id}" aria-label="صورة ${h(x.name)}">${avatar(x)}${photoOf(x.id) ? '' : '<span class="camdot">📷</span>'}</button>
@@ -902,6 +903,56 @@ function printCards(cid) {
     <div class="s" dir="ltr" style="text-align:right">${PORTAL_URL}</div></div>`).join('')}</div></body></html>`);
   w.document.close();
 }
+
+// ---------- تقرير الطالب الشامل (كل المواد) — لمدير النظام ----------
+// يُبنى من صفحات المواد المنشورة في البوابة، فيطابق ما يراه ولي الأمر
+const RPT_ST = { A: ['غائب', 'ga'], L: ['متأخر', 'gl'], E: ['لا يستحق', 'ge'] };
+async function loadStudentSubjects(sid) {
+  const { fsM, db } = store.fb(); const term = store.term().id;
+  const snap = await fsM.getDocs(fsM.collection(db, 'pub', sid, 'subj'));
+  return snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(x => !x.term || x.term === term)
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.subject).localeCompare(String(b.subject), 'ar'));
+}
+function rptCell(x) {
+  if (x.s) { const [t, c] = RPT_ST[x.s] || [x.s, '']; return `<td class="${c}">${t}</td>`; }
+  return `<td>${x.v == null ? '—' : fmtN(x.v)}</td>`;
+}
+function studentReportHtml(sid, subs) {
+  const st = setupNow(); const x = SD().students[sid];
+  const cls = st.classes.find(c => c.id === x.classId)?.name || '';
+  const photo = SD().photos[sid]?.d;
+  const head = pdfHeader({ school: st.school || SD().meta?.name || '' }, 'تقرير الطالب الشامل', { sub: x.name, year: st.year, term: st.term?.name });
+  const info = `<table class="kv"><tr>${photo ? `<td rowspan="2" style="width:70px;background:#fff;padding:3px"><img src="${photo}" style="width:62px;height:62px;border-radius:50%;object-fit:cover"></td>` : ''}
+    <td>اسم الطالب</td><td>${h(x.name)}</td><td>الصف</td><td>${h(cls)}</td></tr>
+    <tr><td>عدد المواد</td><td>${subs.length}</td><td>هاتف ولي الأمر</td><td dir="ltr">${h(x.phone || '—')}</td></tr></table>`;
+  if (!subs.length) return head + info + '<p style="text-align:center;color:#666;margin:30px 0">لم تُرصد درجات لهذا الطالب بعد.</p>';
+  const summary = `<h4>ملخص التقويم المستمر</h4><table><thead><tr><th>المادة</th><th>المعلم</th><th>المرصود</th><th>المجموع</th></tr></thead><tbody>
+    ${subs.map(m => { const n = (m.ca || []).filter(a => a.v != null || a.s).length;
+      return `<tr><td class="n">${h(m.subject)}</td><td class="n">${h(m.teacher || '')}</td><td>${n} من ${(m.ca || []).length}</td><td class="tot">${m.caGraded ? fmtN(m.caTotal) : '—'} / ${fmtN(m.caMax)}</td></tr>`; }).join('')}</tbody></table>`;
+  const detail = subs.map(m => {
+    const notes = new Map();
+    for (const n of m.notes || []) { const k = n.t + '|' + n.x; const g = notes.get(k) || { t: n.t, x: n.x, c: 0 }; g.c++; notes.set(k, g); }
+    return `<div style="page-break-inside:avoid"><h4>${h(m.subject)}${m.teacher ? ` <span style="color:#555;font-weight:400;font-size:11px">— المعلم: ${h(m.teacher)}</span>` : ''}</h4>
+      ${(m.ca || []).length ? `<table><thead><tr><th>التقويم المستمر</th>${m.ca.map(a => `<th>${h(a.n)}<br><small>(${fmtN(a.max)})</small></th>`).join('')}<th>المجموع<br><small>(${fmtN(m.caMax)})</small></th></tr></thead>
+        <tbody><tr><td class="n">الدرجة</td>${m.ca.map(rptCell).join('')}<td class="tot">${m.caGraded ? fmtN(m.caTotal) : '—'}</td></tr></tbody></table>` : ''}
+      ${(m.ex || []).length ? `<table><thead><tr><th>الأنشطة الإضافية</th>${m.ex.map(a => `<th>${h(a.n)}<br><small>(${fmtN(a.max)})</small></th>`).join('')}</tr></thead>
+        <tbody><tr><td class="n">الدرجة</td>${m.ex.map(rptCell).join('')}</tr></tbody></table>` : ''}
+      ${notes.size ? `<div style="font-size:11px;margin:-2px 0 6px"><b>الملاحظات:</b> ${[...notes.values()].map(n => `${n.t === 'imp' ? '✋' : '👍'} ${h(n.x)}${n.c > 1 ? ` (×${n.c})` : ''}`).join(' · ')}</div>` : ''}</div>`;
+  }).join('');
+  return head + info + summary + detail +
+    `<div class="legend"><span>الغياب والتأخر و«لا يستحق» تُحسب صفراً في المجموع</span></div>
+    <div class="sign"><div>مربي الصف: ....................</div><div>مدير المدرسة: ....................</div><div>ولي الأمر: ....................</div></div>`;
+}
+async function studentReports(sids, filename) {
+  sids = sids.filter(id => SD().students[id]);
+  if (!sids.length) { toast('لا يوجد طلاب', { err: true }); return; }
+  const f = await withBusy(sids.length > 1 ? `جارٍ إعداد ${sids.length} تقريراً` : 'جارٍ إعداد التقرير', async () => {
+    const parts = [];
+    for (const sid of sids) parts.push(studentReportHtml(sid, await loadStudentSubjects(sid)));
+    return makePdf(parts.join('<div class="html2pdf__page-break"></div>'), safeName(filename) + '.pdf');
+  });
+  if (f) fileReady(f);
+}
 const ADM = {
   'adm-tab': el => setView({ at: el.dataset.t, cls: null }),
   'adm-cls': el => nav({ name: 'admin', at: 'classes', cls: el.dataset.id }),
@@ -921,16 +972,23 @@ const ADM = {
   'adm-st-menu': el => { const sid = el.dataset.sid; const x = SD().students[sid]; const fake = { dataset: { sid } };
     menu(x.name, [
       { ic: '✏️', t: 'تعديل البيانات أو نقله لصف آخر', fn: () => admStudentForm(sid, view.cls) },
+      { ic: '🖨️', t: 'تقرير الطالب الشامل (كل المواد)', fn: () => studentReports([sid], `تقرير ${x.name}`) },
       { ic: '📷', t: 'الصورة', fn: () => { view.sid = sid; A.photo(); } },
       { ic: '🔄', t: 'رقم سري جديد', fn: () => ADM['adm-pin'](fake) },
       { ic: '⬆️', t: 'تحريك لأعلى', fn: () => ADM['adm-st-move']({ dataset: { sid, d: '-1' } }) },
       { ic: '⬇️', t: 'تحريك لأسفل', fn: () => ADM['adm-st-move']({ dataset: { sid, d: '1' } }) },
       { ic: '🗑️', t: 'حذف الطالب', danger: true, fn: () => ADM['adm-st-del'](fake) }], `الرقم السري: <b dir="ltr">${h(SD().pins[sid]?.pin || '—')}</b>`); },
+  'adm-st-report': el => studentReports([el.dataset.sid], `تقرير ${SD().students[el.dataset.sid]?.name || ''}`),
   'adm-st-del': async el => { const x = SD().students[el.dataset.sid];
     if (await confirmBox({ title: 'حذف طالب', msg: `حذف <b>${h(x.name)}</b> من المدرسة؟ يُحذف من سجلات كل المعلمين ومن البوابة، ويتوقف رقمه السري.`, ok: 'حذف', danger: true })) run('جارٍ الحذف', () => SC.deleteStudent(el.dataset.sid), 'تم حذف الطالب'); },
   'adm-pin': async el => { const x = SD().students[el.dataset.sid];
     if (await confirmBox({ title: 'رقم سري جديد', msg: `إصدار رقم سري جديد لـ <b>${h(x.name)}</b>؟ يتوقف الرقم القديم فوراً.`, ok: 'إصدار' })) run('جارٍ الإصدار', () => SC.regenPin(el.dataset.sid), pin => `الرقم السري الجديد: ${pin}`); },
   'adm-cards': el => printCards(el.dataset.id || null),
+  'adm-reports': () => { const c = setupNow().classes.find(x => x.id === view.cls); const list = studentsOfClass(view.cls);
+    menu('تقارير الطلاب الشاملة', [
+      { ic: '📑', t: `كل طلاب الصف ${c?.name || ''} في ملف واحد (${list.length})`, fn: () => studentReports(list.map(x => x.id), `تقارير الصف ${c?.name || ''}`) },
+      ...list.map(x => ({ ic: '🖨️', t: x.name, fn: () => studentReports([x.id], `تقرير ${x.name}`) }))],
+      'كل تقرير يشمل جميع المواد: التقويم المستمر ومجموعه، والأنشطة الإضافية، والملاحظات'); },
   'adm-sub-edit': el => subjectEditor(el.dataset.id || null),
   'adm-sub-move': el => run('', () => SC.moveSubject(el.dataset.id, +el.dataset.d)),
   'adm-sub-del': async el => { const x = setupNow().subjects.find(k => k.id === el.dataset.id);
