@@ -14,7 +14,7 @@ import { pairId } from './store.js';
 const SCH = () => store.schoolMode();
 const ADMIN = () => store.isAdmin();
 const PORTAL_URL = 'https://majees.github.io/grades/';
-const APP_VERSION = '2.5 (فصل التقويم المستمر في تقرير الطالب)';
+const APP_VERSION = '2.5 (تحسين تقرير الطالب)';
 
 // ============ ثوابت ============
 const ATT = {
@@ -1703,6 +1703,21 @@ function reportGradesTable(title, list, sid, { dates = true } = {}) {
     ${list.map(x => { const v = cellView(x.grades[sid]); return `<tr><td class="w">${h(x.name)}</td>${dates ? `<td>${x.date ? fmtD(x.date) : ''}</td>` : ''}<td>${fmtN(Number(x.max))}</td><td class="${cls[v.c] || ''}">${h(v.t) || '—'}</td></tr>`; }).join('')}
     <tr class="tot"><td class="w">المجموع</td>${dates ? '<td></td>' : ''}<td>${fmtN(t.mx)}</td><td>${t.graded ? `${fmtN(t.sum)}${t.pct == null ? '' : ` — ${fmtN(t.pct)}%`}` : '—'}</td></tr></tbody></table></div>`;
 }
+// الملاحظات المتشابهة في سطر واحد: عددها وتاريخ آخرها ومجموع نقاطها (الإيجابية أولاً ثم التي تحتاج تحسين)
+function reportNotesTable(notes) {
+  if (!notes.length) return '';
+  const groups = new Map();
+  for (const n of notes) {
+    const type = n.type === 'pos' ? 'pos' : 'imp'; const text = String(n.text || '').replace(/\s+/g, ' ').trim(); const key = type + '|' + text;
+    const g = groups.get(key) || { type, text, count: 0, pts: 0, last: '' };
+    g.count++; g.pts += signedPts(n); if ((n.date || '') > g.last) g.last = n.date;
+    groups.set(key, g);
+  }
+  const list = [...groups.values()].sort((x, y) => (x.type === y.type ? 0 : x.type === 'pos' ? -1 : 1) || (x.last < y.last ? 1 : x.last > y.last ? -1 : 0));
+  return `<h4>الملاحظات والنقاط</h4><table><thead><tr><th>الملاحظة</th><th style="width:16%">النوع</th><th style="width:10%">العدد</th><th style="width:18%">تاريخ آخر ملاحظة</th><th style="width:12%">النقاط</th></tr></thead><tbody>
+    ${list.map(g => `<tr><td class="w">${h(g.text)}</td><td>${g.type === 'pos' ? 'إيجابية' : 'تحتاج تحسين'}</td><td>${g.count}</td><td>${fmtD(g.last)}</td><td class="${g.type === 'pos' ? '' : 'ga'}" dir="ltr">${fmtSigned(g.pts) || '0'}</td></tr>`).join('')}
+    <tr class="tot"><td class="w">المجموع</td><td></td><td>${notes.length}</td><td></td><td dir="ltr">${fmtSigned(notes.reduce((x, n) => x + signedPts(n), 0)) || '0'}</td></tr></tbody></table>`;
+}
 function studentPdf(cid, sid) {
   const c = getClass(cid); const s = studentOf(c, sid); const acts = actsOf(cid);
   const a = attStats(cid).get(sid); const notes = notesOf(cid, sid); const tl = termLabel(c.y, c.t);
@@ -1716,9 +1731,7 @@ function studentPdf(cid, sid) {
     <h4>الحضور</h4><table><tr><th>حاضر</th><th>غائب</th><th>متأخر</th><th>غياب بعذر</th></tr><tr><td>${a.P}</td><td class="ga">${a.A}</td><td class="gl">${a.L}</td><td>${a.E}</td></tr></table>
     ${a.dates.A.length ? `<div style="font-size:11px">أيام الغياب: ${a.dates.A.map(fmtD).join('، ')}</div>` : ''}
     ${gradesHtml}
-    ${notes.length ? `<h4>الملاحظات والنقاط</h4><table><thead><tr><th>التاريخ</th><th>النوع</th><th>الملاحظة</th><th>النقاط</th></tr></thead><tbody>
-      ${notes.map(n => `<tr><td>${fmtD(n.date)}</td><td>${n.type === 'pos' ? 'إيجابية' : 'تحتاج تحسين'}</td><td class="n" style="white-space:normal">${h(n.text)}</td><td class="${n.type === 'pos' ? '' : 'ga'}" dir="ltr">${fmtSigned(signedPts(n))}</td></tr>`).join('')}
-      <tr class="tot"><td colspan="3" class="n">مجموع النقاط</td><td dir="ltr">${fmtSigned(notes.reduce((x, n) => x + signedPts(n), 0))}</td></tr></tbody></table>` : ''}
+    ${reportNotesTable(notes)}
     <div class="sign"><div>توقيع المعلم: ....................</div><div>توقيع ولي الأمر: ....................</div></div>`;
   return makePdf(body, safeName(`تقرير ${s.name}`) + '.pdf');
 }
