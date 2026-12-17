@@ -58,16 +58,22 @@ function splitForCanvas(root) {
   }
 }
 
-export async function makePdf(innerHtml, filename, { landscape = false } = {}) {
+// innerHtml: نص واحد، أو قائمة نصوص (تقرير لكل طالب) تُجمع في ملف واحد.
+// كل عنصر في القائمة يُرسم وحده: رسم الصف كاملاً في صورة واحدة يتجاوز حد المتصفح فتخرج الصفحات بيضاء
+export async function makePdf(innerHtml, filename, { landscape = false, onProgress } = {}) {
   await loadLib('html2pdf');
   if (document.fonts?.ready) await document.fonts.ready;
-  const holder = document.createElement('div');
-  holder.innerHTML = `<style>${PDF_CSS}</style><div class="pdf-doc">${innerHtml}</div>`;
-  splitForCanvas(holder.querySelector('.pdf-doc'));
+  const parts = Array.isArray(innerHtml) ? innerHtml : [innerHtml];
+  const holderOf = html => {
+    const el = document.createElement('div');
+    el.innerHTML = `<style>${PDF_CSS}</style><div class="pdf-doc">${html}</div>`;
+    splitForCanvas(el.querySelector('.pdf-doc'));
+    return el;
+  };
   const opt = {
     margin: [8, 3, 10, 3], // الهامش الجانبي داخل .pdf-doc نفسه (حماية من انزياح الرسم في الصفحات العربية)
     filename,
-    image: { type: 'jpeg', quality: 0.96 },
+    image: { type: 'jpeg', quality: parts.length > 5 ? 0.82 : 0.96 }, // الملفات الكبيرة (صف كامل) بحجم أخف
     html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0 },
     jsPDF: { unit: 'mm', format: 'a4', orientation: landscape ? 'landscape' : 'portrait' },
     pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' }
@@ -76,7 +82,15 @@ export async function makePdf(innerHtml, filename, { landscape = false } = {}) {
   const de = document.documentElement; const prev = [de.style.overflow, document.body.style.overflow, window.scrollX, window.scrollY];
   de.style.overflow = 'hidden'; document.body.style.overflow = 'hidden'; window.scrollTo(0, 0);
   try {
-    const blob = await window.html2pdf().set(opt).from(holder).outputPdf('blob');
+    const freeCanvas = function () { const c = this.prop.canvas; if (c) c.width = c.height = 0; }; // تحرير الذاكرة (مهم في الجوال)
+    let w = window.html2pdf().set(opt);
+    for (let i = 0; i < parts.length; i++) {
+      onProgress?.(i + 1, parts.length);
+      if (i) w = w.get('pdf').then(pdf => { pdf.addPage(); });
+      w = w.from(holderOf(parts[i])).toContainer().toCanvas().toPdf().then(freeCanvas);
+      await w;
+    }
+    const blob = await w.outputPdf('blob');
     return new File([blob], filename, { type: 'application/pdf' });
   } finally {
     de.style.overflow = prev[0]; document.body.style.overflow = prev[1]; window.scrollTo(prev[2], prev[3]);
@@ -139,8 +153,9 @@ export async function fileReady(file) {
 }
 
 export async function withBusy(label, fn, errMsg = 'حدث خطأ أثناء إنشاء الملف') {
-  const m = openModal({ title: label, body: '<div class="spinner" style="margin:20px auto"></div><p class="center muted">يرجى الانتظار…</p>' });
+  const m = openModal({ title: label, body: '<div class="spinner" style="margin:20px auto"></div><p class="center muted" data-busy>يرجى الانتظار…</p>' });
+  const say = t => { const e = m.el.querySelector('[data-busy]'); if (e) e.textContent = t; };
   const close = () => new Promise(res => closeModalThen(res));
-  try { const r = await fn(); await close(); return r; }
+  try { const r = await fn(say); await close(); return r; }
   catch (e) { console.error(e); await close(); toast(errMsg, { err: true }); return null; }
 }

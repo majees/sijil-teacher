@@ -14,7 +14,7 @@ import { pairId } from './store.js';
 const SCH = () => store.schoolMode();
 const ADMIN = () => store.isAdmin();
 const PORTAL_URL = 'https://majees.github.io/grades/';
-const APP_VERSION = '2.5 (تحسين تقرير الطالب)';
+const APP_VERSION = '2.5 (تحسين تقارير الطلاب)';
 
 // ============ ثوابت ============
 const ATT = {
@@ -967,10 +967,9 @@ function studentReportHtml(sid, subs) {
 async function studentReports(sids, filename) {
   sids = sids.filter(id => SD().students[id]);
   if (!sids.length) { toast('لا يوجد طلاب', { err: true }); return; }
-  const f = await withBusy(sids.length > 1 ? `جارٍ إعداد ${sids.length} تقريراً` : 'جارٍ إعداد التقرير', async () => {
-    const parts = [];
-    for (const sid of sids) parts.push(studentReportHtml(sid, await loadStudentSubjects(sid)));
-    return makePdf(parts.join('<div class="html2pdf__page-break"></div>'), safeName(filename) + '.pdf');
+  const f = await withBusy(sids.length > 1 ? `جارٍ إعداد ${sids.length} تقريراً` : 'جارٍ إعداد التقرير', async say => {
+    const parts = await Promise.all(sids.map(async sid => studentReportHtml(sid, await loadStudentSubjects(sid))));
+    return makePdf(parts, safeName(filename) + '.pdf', { onProgress: (i, n) => { if (n > 1) say(`التقرير ${i} من ${n}…`); } });
   });
   if (f) fileReady(f);
 }
