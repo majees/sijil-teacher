@@ -8,13 +8,14 @@ import {
 import { pdfHeader, makePdf, makeXlsx, fileReady, withBusy } from './exports.js';
 import * as SC from './school.js';
 import { pairId } from './store.js';
+import { detectLayout, matchPhones, looksMobile } from './phones.js';
 
 // ============ وضع المدرسة ============
 // SCH: السجل مربوط بالمدرسة (طلاب ومواد يديرها مدير النظام) — ADMIN: مدير النظام
 const SCH = () => store.schoolMode();
 const ADMIN = () => store.isAdmin();
 const PORTAL_URL = 'https://majees.github.io/grades/';
-const APP_VERSION = '2.5 (تحسين تقارير الطلاب)';
+const APP_VERSION = '2.6 (تحديث أرقام أولياء الأمور من Excel)';
 
 // ============ ثوابت ============
 const ATT = {
@@ -731,7 +732,8 @@ function admClasses() {
   return `<p class="small muted">أنشئ صفوف المدرسة، ثم افتح كل صف لإدخال طلابه وصورهم. كل طالب يحصل على رقم سري واحد لكل المواد في البوابة.</p>
     <div class="card tight list">${rows || '<div class="item muted">لا توجد صفوف بعد</div>'}
     <button class="item click" style="width:100%;color:var(--pr-d);font-weight:700" data-a="adm-cls-add">${icon('plus', 18)} صف جديد</button></div>
-    ${total ? `<div class="row" style="margin-top:4px"><span class="grow small muted">مجموع الطلاب: ${total}</span><button class="btn sm sec" data-a="adm-cards" data-id="">🖨️ بطاقات الدخول لكل الطلاب</button></div>` : ''}`;
+    ${total ? `<div class="small muted" style="margin:4px 4px 8px">مجموع الطلاب: ${total} · بلا رقم ولي أمر: ${Object.values(SD().students).filter(s => !s.phone).length}</div>
+    <div class="row wrap" style="gap:6px"><button class="btn sm sec" data-a="adm-cards" data-id="">🖨️ بطاقات الدخول لكل الطلاب</button><button class="btn sm sec" data-a="adm-phones" data-id="">📱 أرقام أولياء الأمور</button></div>` : ''}`;
 }
 function vAdminClass(cid) {
   const c = setupNow().classes.find(x => x.id === cid);
@@ -741,7 +743,8 @@ function vAdminClass(cid) {
   return top({ title: `طلاب الصف ${c.name}`, sub: `${list.length} طالب`, back: true }) + `<div class="page">
     <div class="toolbar"><button class="btn sm" data-a="adm-st-add">➕ طالب</button><button class="btn sm sec" data-a="adm-st-import">📥 استيراد</button>
       <button class="btn sm sec" data-a="adm-st-az">🔤 ترتيب أبجدي</button><button class="btn sm sec" data-a="adm-cards" data-id="${cid}">🖨️ بطاقات الدخول</button>
-      <button class="btn sm sec" data-a="adm-reports">📑 تقارير الطلاب</button></div>
+      <button class="btn sm sec" data-a="adm-reports">📑 تقارير الطلاب</button>
+      ${list.length ? `<button class="btn sm sec" data-a="adm-phones" data-id="${cid}">📱 أرقام أولياء الأمور</button>` : ''}</div>
     ${teach.length ? `<p class="tiny muted" style="margin:0 4px 8px">المعلمون: ${teach.map(h).join(' · ')}</p>` : '<p class="tiny muted" style="margin:0 4px 8px">لم يُسند هذا الصف لأي معلم بعد (من تبويب المعلمين).</p>'}
     ${list.length ? `<div class="card tight list">${list.map((x, i) => `<div class="item"><span class="idx">${i + 1}</span>
       <button class="avb" data-a="cam" data-sid="${x.id}" aria-label="صورة ${h(x.name)}">${avatar(x)}${photoOf(x.id) ? '' : '<span class="camdot">📷</span>'}</button>
@@ -985,6 +988,7 @@ const ADM = {
   'adm-st-add': () => admStudentForm(null, view.cls),
   'adm-st-edit': el => admStudentForm(el.dataset.sid, view.cls),
   'adm-st-import': () => { const cid = view.cls; openImport(cid, list => run('جارٍ إضافة الطلاب', () => SC.addStudents(cid, list), r => `تمت إضافة الطلاب: ${r.added}${r.dup ? ` — تم تجاهل المكرر: ${r.dup}` : ''}`)); },
+  'adm-phones': el => openPhones(el.dataset.id || null),
   'adm-st-az': async () => { const list = studentsOfClass(view.cls).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
     if (await confirmBox({ title: 'ترتيب أبجدي', msg: 'ترتيب طلاب الصف أبجدياً؟ يظهر الترتيب نفسه عند كل المعلمين.', ok: 'ترتيب' })) run('جارٍ الترتيب', () => SC.reorderStudents(view.cls, list.map(x => x.id))); },
   'adm-st-move': el => { const list = studentsOfClass(view.cls).map(x => x.id); const i = list.indexOf(el.dataset.sid), j = i + +el.dataset.d;
@@ -1325,6 +1329,72 @@ function openImport(cid, onDone) {
         if (add.length) store.patch('classes', cid, { students: [...c.students, ...add] });
         closeModalThen(() => toast(`تمت إضافة الطلاب: ${add.length}${dup ? ` — تم تجاهل المكرر: ${dup}` : ''}`));
       };
+    }
+  });
+}
+
+// ---------- أرقام أولياء الأمور من Excel (مدير النظام) ----------
+// cid: صف واحد، أو null لكل المدرسة
+function openPhones(cid) {
+  const classes = setupNow().classes; const clsName = id => classes.find(c => c.id === id)?.name || '';
+  const students = (cid ? [cid] : classes.map(c => c.id)).flatMap(id => studentsOfClass(id)).map(s => ({ id: s.id, name: s.name, phone: s.phone || '', clsName: clsName(s.classId) }));
+  const scope = cid ? `الصف ${clsName(cid)}` : 'كل المدرسة';
+  const OPTS = [['name', 'اسم الطالب'], ['phone', 'هاتف ولي الأمر'], ['cls', 'الصف'], ['skip', 'تجاهل']];
+  let rows = [], lay = null, res = null, replace = true; let picks = {};
+  openModal({
+    title: `أرقام أولياء الأمور — ${h(scope)}`,
+    body: `<p class="small muted" style="margin-top:0">${students.length} طالب، منهم ${students.filter(s => !s.phone).length} بلا رقم. لا يتغير شيء قبل أن تراجع النتيجة وتضغط «حفظ».</p>
+      <button class="btn sec block" id="ph-tpl">${icon('download', 18)} 1. تنزيل ملف بأسماء الطلاب</button>
+      <p class="tiny muted" style="margin:6px 4px 12px">اكتب الأرقام في عمود «هاتف ولي الأمر» ثم ارفع الملف نفسه. يمكنك أيضاً رفع أي ملف فيه الاسم والهاتف.</p>
+      <div class="field"><label>2. رفع الملف (Excel / CSV)</label><input type="file" id="ph-file" class="inp" accept=".xlsx,.xls,.csv,.ods"></div><div id="ph-prev"></div>`,
+    foot: `<button class="btn sec" data-close>إلغاء</button><button class="btn" id="ph-go" disabled>حفظ</button>`,
+    onMount: el => {
+      const prev = el.querySelector('#ph-prev'), go = el.querySelector('#ph-go');
+      el.querySelector('#ph-tpl').onclick = async () => {
+        try { fileReady(await makeXlsx([{ name: 'أرقام أولياء الأمور', cols: [10, 42, 20], rows: [['الصف', 'اسم الطالب', 'هاتف ولي الأمر'], ...students.map(s => [s.clsName, s.name, s.phone])] }], safeName(`أرقام أولياء الأمور ${cid ? clsName(cid) : ''}`.trim()) + '.xlsx')); }
+        catch (e) { console.error(e); toast('تعذّر إنشاء الملف', { err: true }); }
+      };
+      el.querySelector('#ph-file').onchange = async e => {
+        const f = e.target.files[0]; if (!f) return;
+        go.disabled = true; prev.innerHTML = '<div class="spinner" style="margin:20px auto"></div>';
+        try { rows = (await readSheetFile(f)).filter(r => r.some(v => v !== '' && v != null)); }
+        catch (er) { console.error(er); prev.innerHTML = ''; toast('تعذّرت قراءة الملف', { err: true }); return; }
+        if (!rows.length) { prev.innerHTML = '<p class="muted center">لا توجد بيانات في الورقة الأولى</p>'; return; }
+        lay = detectLayout(rows); calc();
+      };
+      function calc() { res = matchPhones(rows, lay, students, classes.map(c => c.name)); picks = {}; draw(); }
+      // ما سيُحفظ فعلاً: المطابق تماماً + ما اختاره المدير بنفسه (وله الأولوية)
+      function chosen() {
+        const out = new Map(); for (const x of res.hits) if (x.kind === 'new' || (x.kind === 'change' && replace)) out.set(x.s.id, x.phone);
+        for (const [i, v] of Object.entries(picks)) { const [sid, p] = v.split('|'); if (sid) out.set(sid, p || res.unmatched[i].phone); }
+        return [...out].map(([sid, phone]) => ({ sid, phone }));
+      }
+      const upd = () => { const n = chosen().length; go.disabled = !n; go.textContent = n ? `حفظ ${n} رقم` : 'حفظ'; };
+      function draw() {
+        const has = k => lay.map.includes(k); const of = k => res.hits.filter(x => x.kind === k); const ch = of('change');
+        const land = res.hits.filter(x => x.kind !== 'same' && !looksMobile(x.phone));
+        const more = (t, list, f) => list.length ? `<details style="margin:8px 0"><summary class="small"><b>${t}: ${list.length}</b></summary><div class="small" style="padding:4px 8px">${list.map(f).join('')}</div></details>` : '';
+        const line = (a, b) => `<div class="row" style="padding:3px 0"><span class="grow">${h(a)}</span><span dir="ltr">${b}</span></div>`;
+        const show = rows.slice(lay.start, lay.start + 3);
+        prev.innerHTML = `<div style="overflow:auto"><table class="preview"><thead><tr>${lay.map.map((m, j) => `<th><select data-j="${j}">${OPTS.map(([v, l]) => `<option value="${v}" ${m === v ? 'selected' : ''}>${l}</option>`).join('')}</select>${lay.head >= 0 ? `<div class="tiny muted ellipsis">${h(rows[lay.head][j] ?? '')}</div>` : ''}</th>`).join('')}</tr></thead>
+          <tbody>${show.map(r => `<tr>${lay.map.map((m, j) => `<td class="${m === 'skip' ? 'muted' : ''}">${h(r[j] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+          ${has('name') && has('phone') ? '' : '<p class="small" style="color:var(--a)">حدّد من القوائم أعلاه عمود اسم الطالب وعمود الهاتف.</p>'}
+          <div class="card" style="margin:10px 0;padding:10px 12px"><div>✅ أرقام جديدة: <b>${of('new').length}</b></div><div>🔄 أرقام ستتغير: <b>${ch.length}</b></div><div>➖ مطابقة للمسجل: <b>${of('same').length}</b></div>
+            ${res.unmatched.length ? `<div style="color:var(--a)">❓ تحتاج مراجعتك: <b>${res.unmatched.length}</b></div>` : ''}${res.noPhone ? `<div class="muted small">صفوف بلا رقم في الملف: ${res.noPhone} (يبقى المسجل كما هو)</div>` : ''}${res.otherClass ? `<div class="muted small">طلاب من صفوف أخرى في الملف: ${res.otherClass}</div>` : ''}</div>
+          ${ch.length ? `<label class="check"><input type="checkbox" id="ph-rep" ${replace ? 'checked' : ''}> استبدال الأرقام المسجلة بأرقام الملف</label>` : ''}
+          ${more('الأرقام التي ستتغير', ch, x => line(x.s.name, `${h(x.old)} → <b>${h(x.phone)}</b>`))}
+          ${more('⚠️ لا تبدو أرقام جوال (قد لا يعمل عليها واتساب)', land, x => line(x.s.name, h(x.phone)))}
+          ${more('أرقام غير صحيحة في الملف (لن تُحفظ)', res.badPhone, x => line(x.name, h(x.raw)))}
+          ${res.unmatched.length ? `<div class="sec-title">تحتاج مراجعتك</div><p class="small muted" style="margin:-4px 4px 8px">لم يتطابق الاسم تماماً، أو تكرر. لن يُحفظ الرقم إلا إذا اخترت الطالب بنفسك.</p>
+            ${res.unmatched.map((u, i) => `<div style="padding:8px 0;border-top:1px solid var(--ln)"><div class="row small"><b class="grow">${h(u.name)}</b><span dir="ltr">${h((u.phones || [u.phone]).join(' / '))}</span></div>
+              ${u.cand.length ? `<select class="inp" data-pick="${i}" style="margin-top:4px"><option value="">${u.conflict ? 'له أكثر من رقم في الملف — اختر' : u.dupName ? 'اسم مكرر — اختر الطالب' : 'لا تحفظ'}</option>${u.conflict ? u.phones.map(p => `<option value="${u.cand[0].id}|${p}">${p}</option>`).join('')
+                : u.cand.map(s => `<option value="${s.id}">${h(s.name)} (${h(s.clsName)})${s.phone ? ' — ' + h(s.phone) : ''}</option>`).join('')}</select>` : '<div class="tiny muted">لا يوجد طالب باسم قريب</div>'}</div>`).join('')}` : ''}`;
+        prev.querySelectorAll('select[data-j]').forEach(s => s.onchange = () => { lay.map[+s.dataset.j] = s.value; calc(); });
+        prev.querySelectorAll('select[data-pick]').forEach(s => s.onchange = () => { picks[s.dataset.pick] = s.value; upd(); });
+        const rep = prev.querySelector('#ph-rep'); if (rep) rep.onchange = () => { replace = rep.checked; upd(); };
+        upd();
+      }
+      go.onclick = () => { const list = chosen(); if (list.length) closeModalThen(() => run('جارٍ حفظ الأرقام', () => SC.updatePhones(list), n => `تم حفظ ${n} رقم`)); };
     }
   });
 }

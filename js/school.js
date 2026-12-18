@@ -136,6 +136,12 @@ export async function updateStudent(sid, data) {
   ops.push(b => b.set(ref('pub', sid), { name: upd.name, cls: className(upd.classId || cur.classId) }, { merge: true }));
   await commit(ops);
 }
+// أرقام أولياء الأمور دفعة واحدة: [{sid, phone}] — لا يمس أي بيان آخر للطالب
+export async function updatePhones(list) {
+  const ops = list.filter(x => x.phone && store.school.students[x.sid]).map(x => b => b.update(ref('sstudents', x.sid), { phone: x.phone }));
+  await commit(ops);
+  return ops.length;
+}
 export async function reorderStudents(classId, ids) {
   const ops = ids.map((sid, i) => store.school.students[sid]?.order === i ? null : (b => b.update(ref('sstudents', sid), { order: i }))).filter(Boolean);
   await commit(ops);
