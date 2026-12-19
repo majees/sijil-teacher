@@ -1,9 +1,10 @@
 // Service Worker: يعمل التطبيق بدون إنترنت
-const CACHE = 'sijil-v19';
+const CACHE = 'sijil-v20';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/store.js', 'js/util.js', 'js/exports.js', 'js/config.js', 'js/school.js', 'js/phones.js',
   'fonts/tajawal-ar-400.woff2', 'fonts/tajawal-ar-700.woff2', 'fonts/tajawal-la-400.woff2', 'fonts/tajawal-la-700.woff2',
+  'fonts/plex-ar-400.woff2', 'fonts/plex-ar-500.woff2', 'fonts/plex-ar-600.woff2', 'fonts/plex-la-400.woff2', 'fonts/plex-la-500.woff2', 'fonts/plex-la-600.woff2',
   'icons/icon-192.png', 'icons/icon-512.png'
 ];
 const LAZY = ['vendor/xlsx.full.min.js', 'vendor/html2pdf.bundle.min.js'];

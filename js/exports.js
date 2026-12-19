@@ -1,5 +1,5 @@
 // تصدير PDF و Excel وحفظ/مشاركة الملفات
-import { h, loadLib, openModal, closeModalThen, toast, fmtD, today } from './util.js';
+import { h, loadLib, openModal, closeModalThen, toast, fmtD, today, icon } from './util.js';
 
 const PDF_CSS = `
 .pdf-doc{font-family:Tajawal,Arial,sans-serif;color:#111;direction:rtl;font-size:12px;line-height:1.45;width:100%;box-sizing:border-box;padding:0 5mm;background:#fff;overflow-wrap:anywhere}
@@ -136,7 +136,7 @@ export async function fileReady(file) {
   const isPdf = file.type === 'application/pdf' && !cd;
   openModal({
     title: 'الملف جاهز',
-    body: `<div class="center" style="padding:6px 0 4px"><div style="font-size:2.6rem">${isPdf ? '📄' : file.type.includes('json') ? '💾' : '📊'}</div>
+    body: `<div class="center" style="padding:6px 0 4px"><div class="pk-ic">${icon(file.type === 'application/pdf' ? 'file' : file.type.includes('json') ? 'save' : 'sheet', 40)}</div>
       <div class="name" style="word-break:break-all">${h(file.name)}</div><div class="muted small">${Math.max(1, Math.round(file.size / 1024))} KB</div></div>`,
     foot: `${canShare ? '<button class="btn sec" data-share>مشاركة</button>' : ''}${isPdf ? '<button class="btn sec" data-view>معاينة</button>' : ''}<button class="btn" data-dl>تنزيل</button>`,
     onMount: el => {

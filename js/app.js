@@ -2,7 +2,7 @@
 import { store, DEL } from './store.js';
 import {
   $, $$, h, rid, pad, ymd, today, parseYmd, fmtD, dayName, MONTHS, normDigits, num, fmtN, addDays,
-  avatarColor, initials, icon, toast, modals, openModal, closeModal, popModal, closeModalThen,
+  avatarHue, initials, icon, toast, modals, openModal, closeModal, popModal, closeModalThen,
   confirmBox, formBox, loadLib, sha256, resizeImage, hpush, hreplace, hback, LS, SS
 } from './util.js';
 import { pdfHeader, makePdf, makeXlsx, fileReady, withBusy } from './exports.js';
@@ -15,7 +15,7 @@ import { detectLayout, matchPhones, looksMobile } from './phones.js';
 const SCH = () => store.schoolMode();
 const ADMIN = () => store.isAdmin();
 const PORTAL_URL = 'https://majees.github.io/grades/';
-const APP_VERSION = '2.6 (تحديث أرقام أولياء الأمور من Excel)';
+const APP_VERSION = '3.0 (التصميم الجديد)';
 
 // ============ ثوابت ============
 const ATT = {
@@ -77,7 +77,7 @@ const notesOf = (cid, sid) => Object.entries(store.state.notes).map(([id, n]) =>
 const tplItems = type => (S().notes?.[type] || []).map(x => typeof x === 'string' ? { t: x, p: 1 } : { t: x.t, p: Math.abs(Number(x.p) || 0) });
 const signedPts = n => (n.type === 'pos' ? 1 : -1) * (n.pts != null ? Math.abs(Number(n.pts)) : 1);
 const fmtSigned = v => (v > 0 ? '+' : v < 0 ? '−' : '') + fmtN(Math.abs(v));
-const ptsChip = (v, pill = false) => `<span class="pts ${v > 0 ? 'pos' : v < 0 ? 'imp' : 'zero'}${pill ? ' pill' : ''}">⭐ ${fmtSigned(v) || '0'}</span>`;
+const ptsChip = (v, pill = false) => `<span class="pts ${v > 0 ? 'pos' : v < 0 ? 'imp' : 'zero'}${pill ? ' pill' : ''}">${icon('star', 13)}${fmtSigned(v) || '0'}</span>`;
 // ---- الحضور ----
 const attKey = (cid, date) => `${cid}_${date.slice(0, 7)}`;
 const attOn = (cid, date) => store.state.attendance[attKey(cid, date)]?.days?.[date.slice(8)] || null;
@@ -162,7 +162,7 @@ function upcomingBdays(limitDays = S().bdayDays ?? 3) {
   return studentsNow().map(x => ({ ...x, nb: nextBday(x.s.birth) }))
     .filter(x => x.nb && x.nb.days <= limitDays).sort((a, b) => a.nb.days - b.nb.days);
 }
-const daysText = n => n === 0 ? 'اليوم 🎉' : n === 1 ? 'غداً' : n === 2 ? 'بعد يومين' : n <= 10 ? `بعد ${n} أيام` : `بعد ${n} يوماً`;
+const daysText = n => n === 0 ? 'اليوم' : n === 1 ? 'غداً' : n === 2 ? 'بعد يومين' : n <= 10 ? `بعد ${n} أيام` : `بعد ${n} يوماً`;
 
 // ---- المتابعة ----
 function riskOfClass(c) {
@@ -248,7 +248,8 @@ function render() {
     }
   } catch (e) { console.error(e); html = vHome(); view = { name: 'home' }; }
   const pb = pubBanner();
-  app.innerHTML = pb ? (html.includes('</header>') ? html.replace('</header>', '</header>' + pb) : pb + html) : html;
+  if (pb) html = html.includes('</header>') ? html.replace('</header>', '</header>' + pb) : pb + html;
+  app.innerHTML = sideNav() + html;
   for (const [k, l, t] of scrolls) { const e = $(`[data-keep="${k}"]`); if (e) { e.scrollLeft = l; e.scrollTop = t; } }
   if (fk) {
     const e = $(`[data-fk="${CSS.escape(fk)}"]`);
@@ -272,7 +273,7 @@ const top = ({ title, sub = '', back = false, right = '' }) =>
   <h1>${h(title)}${sub ? `<span class="sub">${h(sub)}</span>` : ''}</h1>${right}</header>`;
 function avatar(s, cls = '') {
   const p = photoOf(s.id);
-  return `<div class="av ${cls}" style="background:${avatarColor(s.name)}">${p ? `<img src="${p}" alt="">` : h(initials(s.name))}</div>`;
+  return `<div class="av ${cls}" style="--h:${avatarHue(s.name)}">${p ? `<img src="${p}" alt="">` : h(initials(s.name))}</div>`;
 }
 function cloudErrorText() {
   const e = store.lastError; if (!e) return '';
@@ -288,7 +289,29 @@ function syncBadge() {
   if (store.sync.pending) return '<span class="sync pending"><i></i>جارٍ المزامنة…</span>';
   return '<span class="sync"><i></i>متزامن</span>';
 }
-const empty = (emoji, text, btn = '') => `<div class="empty"><div class="big">${emoji}</div><p>${text}</p>${btn}</div>`;
+const empty = (ic, text, btn = '') => `<div class="empty"><div class="big">${icon(ic, 30)}</div><p>${text}</p>${btn}</div>`;
+
+// ---------- القائمة الجانبية (شاشات الحاسوب فقط؛ في الجوال يحل محلها الشريط السفلي) ----------
+const TABS = [['att', 'الحضور', 'check'], ['grades', 'الدرجات', 'clipboard'], ['students', 'الطلاب', 'users']];
+// اسم الصف في وضع المدرسة «7/1 · اللغة الإنجليزية»: يُعرض الصف في مربع والمادة بجانبه
+function classParts(c) {
+  const i = c.name.indexOf(' · ');
+  return i > 0 ? { tile: c.name.slice(0, i), text: c.name.slice(i + 3) } : { tile: '', text: c.name };
+}
+function sideNav() {
+  const home = view.name === 'home'; const cls = classesNow(); const cid = home ? currentClassId() : view.cid;
+  const bd = upcomingBdays().length; const risk = cls.reduce((n, x) => n + riskOfClass(x).length, 0);
+  const n = (a, d, ic, label, on, cnt = 0) => `<button class="sn-i ${on ? 'on' : ''}" data-a="${a}" ${d} ${on ? 'aria-current="page"' : ''}>${icon(ic, 20)}<span class="grow">${label}</span>${cnt ? `<span class="cnt">${cnt}</span>` : ''}</button>`;
+  const tab = home ? (view.tab || 'att') : view.name === 'act' ? 'grades' : view.name === 'student' ? 'students' : '';
+  return `<aside class="side" aria-label="القائمة الرئيسية">
+    <div class="side-brand"><img src="icons/icon-192.png" alt="" width="40" height="40"><div class="grow"><b>${SCH() ? 'سجل الدرجات' : 'سجل المعلم'}</b><span>${h((SCH() ? setupNow().school || SD().meta?.name : S().teacher?.school) || '')}</span></div></div>
+    <nav>${TABS.map(([k, l, i]) => n('nav-tab', `data-t="${k}"`, i, l, tab === k)).join('')}</nav>
+    ${cls.length ? `<div class="side-t">${h(curTerm()?.name || 'الصفوف')}</div><div class="side-cls">${cls.map(c => { const q = classParts(c);
+      return `<button class="sn-c ${c.id === cid ? 'on' : ''}" data-a="nav-class" data-id="${c.id}">${q.tile ? `<b>${h(q.tile)}</b>` : ''}<span class="grow ellipsis">${h(q.text)}</span><small>${c.students.length}</small></button>`; }).join('')}</div>` : ''}
+    <nav class="side-end">${n('go', 'data-v="risk"', 'alert', 'طلاب يحتاجون متابعة', view.name === 'risk', risk)}${n('go', 'data-v="bdays"', 'cake', 'أعياد الميلاد', view.name === 'bdays', bd)}
+      ${SCH() && ADMIN() ? n('go', 'data-v="admin"', 'school', 'إدارة المدرسة', view.name === 'admin') : ''}${n('go', 'data-v="settings"', 'gear', 'الإعدادات', view.name === 'settings')}</nav>
+    <div class="side-me">${SCH() && store.me?.name ? `<b class="ellipsis">${h(store.me.name)}</b>` : ''}${syncBadge()}</div></aside>`;
+}
 
 // ============ الشاشات ============
 function vWelcome() {
@@ -308,8 +331,8 @@ function vAuth() {
   <form id="authf" onsubmit="return false">
     ${boot ? `<div class="field"><label>اسم المدرسة</label><input id="as" value="مدرسة ضرار بن الخطاب للبنين" required></div>
       <div class="field"><label>اسمك (يظهر للمعلمين وفي التقارير)</label><input id="an" required></div>` : ''}
-    <div class="field"><label>اسم المستخدم (بالإنجليزية)</label><input id="au" autocomplete="username" dir="ltr" placeholder="mohammed" autocapitalize="none" required></div>
-    <div class="field"><label>كلمة المرور</label><input id="ap" type="password" autocomplete="${boot ? 'new-password' : 'current-password'}" dir="ltr" required>
+    <div class="field"><label for="au">اسم المستخدم (بالإنجليزية)</label><input id="au" autocomplete="username" dir="ltr" placeholder="mohammed" autocapitalize="none" required></div>
+    <div class="field"><label for="ap">كلمة المرور</label><input id="ap" type="password" autocomplete="${boot ? 'new-password' : 'current-password'}" dir="ltr" required>
     ${boot ? '<div class="hint">6 أحرف أو أرقام على الأقل</div>' : ''}</div>
     ${boot ? '<div class="field"><label>تأكيد كلمة المرور</label><input id="ap2" type="password" dir="ltr" required></div>' : ''}
     <button class="btn block" type="submit" id="authbtn">${boot ? 'إنشاء حساب مدير النظام' : 'دخول'}</button>
@@ -325,7 +348,7 @@ function vNoStaff() {
 function vLocked(reason) {
   const m = store.me || {};
   const until = m.until?.toDate ? m.until.toDate() : null;
-  return `<div class="auth"><div style="font-size:3.2rem;text-align:center">🔒</div><h2>${reason === 'expired' ? 'انتهت مدة الدخول' : 'الحساب موقوف'}</h2>
+  return `<div class="auth"><div class="auth-ic">${icon('lock', 34)}</div><h2>${reason === 'expired' ? 'انتهت مدة الدخول' : 'الحساب موقوف'}</h2>
   <p class="center muted">${reason === 'expired' ? `انتهت صلاحية دخولك${until ? ` في ${fmtD(ymd(until))}` : ''}.` : 'أوقف مدير النظام هذا الحساب.'}<br>
   تُفتح صلاحياتك عندما يمددها مدير النظام، ويتحدّث السجل وحده عندها.<br>بياناتك محفوظة ولا تُحذف.</p>
   <p class="center" style="font-weight:700">${h(m.name || store.username)}</p>
@@ -335,7 +358,7 @@ function vLocked(reason) {
 function pubBanner() {
   const P = SC.publisher;
   if (!SCH() || P.status !== 'error') return '';
-  return `<div class="plink-banner" role="status"><span class="plink-ic">⚠️</span><div class="grow small">تعذّر نشر الدرجات في بوابة الدرجات: ${h(P.error)}</div><button class="btn sm sec" data-a="pub-now">إعادة المحاولة</button></div>`;
+  return `<div class="plink-banner" role="status"><span class="plink-ic">${icon('alert', 20)}</span><div class="grow small">تعذّر نشر الدرجات في بوابة الدرجات: ${h(P.error)}</div><button class="btn sm sec" data-a="pub-now">إعادة المحاولة</button></div>`;
 }
 
 // ---------- الشاشة الرئيسية: سجل الصف (على نمط التطبيق الأصلي) ----------
@@ -359,8 +382,8 @@ function nameCell(s, i, nc, extra = '') {
   const n = nc[s.id];
   const hands = n ? ptsChip(n.pts) : '';
   const camOk = !SCH() || ADMIN();
-  return `<div class="nc"><button class="avb" data-a="${camOk ? 'cam' : 'st-open'}" data-sid="${s.id}" aria-label="${camOk ? 'تصوير' : 'فتح'} ${h(s.name)}">${avatar(s)}${photoOf(s.id) || !camOk ? '' : '<span class="camdot">📷</span>'}</button>
-    <div class="nmt" data-a="st-open" data-sid="${s.id}"><div class="sn">${i + 1}. ${h(s.name)}</div><div class="sm">${hands}${extra}</div></div></div>`;
+  return `<div class="nc"><button class="avb" data-a="${camOk ? 'cam' : 'st-open'}" data-sid="${s.id}" aria-label="${camOk ? 'تصوير' : 'فتح'} ${h(s.name)}">${avatar(s)}${photoOf(s.id) || !camOk ? '' : `<span class="camdot">${icon('camera', 12)}</span>`}</button>
+    <div class="nmt" data-a="st-open" data-sid="${s.id}"><div class="sn"><span class="no">${i + 1}</span> ${h(s.name)}</div><div class="sm">${hands}${extra}</div></div></div>`;
 }
 function vHome() {
   const cid = currentClassId();
@@ -370,54 +393,55 @@ function vHome() {
   const tab = view.tab || 'att';
   const bd = upcomingBdays(); const riskN = classesNow().reduce((n, x) => n + riskOfClass(x).length, 0);
   const badge = n => n ? `<span class="badge">${n}</span>` : '';
-  const head = `<header class="top">
-    <h1>${SCH() ? 'سجل الدرجات' : 'سجل المعلم'}<span class="sub">${syncBadge()}</span></h1>
-    <button class="icon-btn" data-a="go" data-v="bdays" aria-label="أعياد الميلاد"><span class="emo">🎂</span>${badge(bd.length)}</button>
-    <button class="icon-btn" data-a="go" data-v="risk" aria-label="طلاب يحتاجون متابعة"><span class="emo">⚠️</span>${badge(riskN)}</button>
-    ${SCH() ? (ADMIN() ? `<button class="icon-btn" data-a="go" data-v="admin" aria-label="إدارة المدرسة"><span class="emo">🏫</span></button>` : '')
+  const q = c ? classParts(c) : null;
+  const go = (v, ic, label, n = 0) => `<button class="icon-btn only-m" data-a="go" data-v="${v}" aria-label="${label}">${icon(ic)}${badge(n)}</button>`;
+  const head = `<header class="top home"><h1 class="vh">${SCH() ? 'سجل الدرجات' : 'سجل المعلم'}</h1>
+    <button class="cls-btn" data-a="class-pick" aria-label="تغيير الصف">${q?.tile ? `<span class="cls-tile">${h(q.tile)}</span>` : ''}
+      <span class="cls-tx"><span class="cls-nm"><b>${c ? h(q.text) : 'اختر صفاً'}</b>${icon('chev', 18)}</span><span class="cls-count">${c ? `${c.students.length} طالب` : ''}</span></span></button>
+    ${go('bdays', 'cake', 'أعياد الميلاد', bd.length)}${go('risk', 'alert', 'طلاب يحتاجون متابعة', riskN)}
+    ${SCH() ? (ADMIN() ? go('admin', 'school', 'إدارة المدرسة') : '')
       : c ? `<button class="icon-btn" data-a="st-add" aria-label="إضافة طالب">${icon('userplus')}</button>` : ''}
-    <button class="icon-btn" data-a="go" data-v="settings" aria-label="الإعدادات">${icon('gear')}</button></header>`;
+    ${go('settings', 'gear', 'الإعدادات')}</header>`;
   const bar = `<div class="classbar">
-    <button class="term-btn" ${SCH() ? '' : 'data-a="term-pick"'}>${h(curTerm()?.name?.replace('الفصل الدراسي', 'الفصل') || 'اختر الفصل')}</button>
-    <div class="cls-wrap"><button class="cls-btn" data-a="class-pick">${c ? h(c.name) : 'اختر صفاً'} <span class="caret">▾</span></button>
-      <div class="cls-count">${c ? `(${c.students.length} طالب)` : ''}</div></div>
-    ${c ? `<div class="pk-grp"><button data-a="picker" aria-label="اختيار طالب عشوائي">🎲</button><button data-a="class-tools" aria-label="خيارات الصف">${icon('more')}</button></div>` : ''}
+    <button class="term-btn" ${SCH() ? '' : 'data-a="term-pick"'}>${icon('calendar', 16)}${h(curTerm()?.name?.replace('الفصل الدراسي', 'الفصل') || 'اختر الفصل')}</button>
+    <span class="only-m">${syncBadge()}</span><span class="grow"></span>
+    ${c ? `<button class="bar-btn" data-a="picker" aria-label="اختيار طالب عشوائي">${icon('dice', 20)}<span>اختيار عشوائي</span></button><button class="bar-btn" data-a="class-tools" aria-label="خيارات الصف">${icon('more', 20)}<span>خيارات الصف</span></button>` : ''}
   </div>`;
-  const err = cloudErrorText() ? `<div class="strip err">⚠️ ${h(cloudErrorText())}</div>` : '';
+  const err = cloudErrorText() ? `<div class="strip err">${icon('alert', 18)}<span class="grow">${h(cloudErrorText())}</span></div>` : '';
   const bdc = c ? bd.filter(x => c.students.some(s => s.id === x.s.id)) : [];
-  const strip = bdc.length ? `<div class="strip bday" data-a="go" data-v="bdays">🎂 ${bdc.slice(0, 2).map(x => `${h(x.s.name)} <b>${daysText(x.nb.days)}</b>`).join(' · ')}${bdc.length > 2 ? ` · +${bdc.length - 2}` : ''}</div>` : '';
+  const strip = bdc.length ? `<div class="strip bday" data-a="go" data-v="bdays">${icon('cake', 18)}<span class="grow">${bdc.slice(0, 2).map(x => `${h(x.s.name)} <b>${daysText(x.nb.days)}</b>`).join(' · ')}${bdc.length > 2 ? ` · +${bdc.length - 2}` : ''}</span></div>` : '';
   let body;
-  if (!curTerm()) body = empty('📅', 'أنشئ سنة وفصلاً دراسياً من الإعدادات أولاً.', '<button class="btn" data-a="go" data-v="settings">الإعدادات</button>');
-  else if (!c && SCH()) body = empty('🏫', ADMIN() ? 'لم تُسند إليك صفوف بعد.<br>أنشئ الصفوف والمواد والطلاب، ثم أسند الصفوف للمعلمين (ولنفسك إن كنت تدرّس) من إدارة المدرسة.' : 'لم يُسند إليك مدير النظام أي صف بعد.',
-    ADMIN() ? '<button class="btn" data-a="go" data-v="admin">🏫 إدارة المدرسة</button>' : '');
-  else if (!c) body = empty('🏫', 'لا توجد صفوف في هذا الفصل الدراسي بعد.', '<button class="btn" data-a="class-add">إنشاء أول صف</button>');
+  if (!curTerm()) body = empty('calendar', 'أنشئ سنة وفصلاً دراسياً من الإعدادات أولاً.', '<button class="btn" data-a="go" data-v="settings">الإعدادات</button>');
+  else if (!c && SCH()) body = empty('school', ADMIN() ? 'لم تُسند إليك صفوف بعد.<br>أنشئ الصفوف والمواد والطلاب، ثم أسند الصفوف للمعلمين (ولنفسك إن كنت تدرّس) من إدارة المدرسة.' : 'لم يُسند إليك مدير النظام أي صف بعد.',
+    ADMIN() ? `<button class="btn" data-a="go" data-v="admin">${icon('school', 18)} إدارة المدرسة</button>` : '');
+  else if (!c) body = empty('school', 'لا توجد صفوف في هذا الفصل الدراسي بعد.', '<button class="btn" data-a="class-add">إنشاء أول صف</button>');
   else if (tab === 'grades') body = gradeGrid(c);
   else if (tab === 'students') body = tabStudents(c);
   else body = attGrid(c);
   let fab = c ? { att: ['att-add-day', 'رصد حضور يوم'], grades: ['act-add', 'نشاط أو اختبار جديد'], students: ['st-add', 'إضافة طالب'] }[tab] : null;
   if (SCH() && (tab === 'students' || (tab === 'grades' && gradeKind() === 'ca'))) fab = null;
-  const tabs = [['att', 'الحضور', 'check'], ['grades', 'الدرجات', 'clipboard'], ['students', 'الطلاب', 'users']];
   return `<div class="screen">${head}${bar}${err}${strip}<main class="main">${body}</main>
-    ${fab ? `<button class="fab" data-a="${fab[0]}" aria-label="${fab[1]}">${icon('plus', 30)}</button>` : ''}
-    <nav class="tabs"><div class="in">${tabs.map(([k, l, i]) => `<button class="${tab === k ? 'on' : ''}" data-a="tab" data-t="${k}"><span class="ti">${icon(i, 24)}</span><span>${l}</span></button>`).join('')}</div></nav></div>`;
+    ${fab ? `<button class="fab" data-a="${fab[0]}" aria-label="${fab[1]}">${icon('plus', 26)}<span>${fab[1]}</span></button>` : ''}
+    <nav class="tabs" aria-label="أقسام السجل"><div class="in">${TABS.map(([k, l, i]) => `<button class="${tab === k ? 'on' : ''}" ${tab === k ? 'aria-current="page"' : ''} data-a="tab" data-t="${k}"><span class="ti">${icon(i, 22)}</span><span>${l}</span></button>`).join('')}</div></nav></div>`;
 }
-const noStudents = () => SCH() ? empty('👨‍🎓', 'لا يوجد طلاب في هذا الصف بعد.<br>' + (ADMIN() ? 'أضف الطلاب من إدارة المدرسة.' : 'يُدخل مدير النظام أسماء الطلاب.'), ADMIN() ? '<button class="btn" data-a="adm-cls-open">🏫 طلاب هذا الصف</button>' : '')
-  : empty('👨‍🎓', 'لا يوجد طلاب في هذا الصف بعد.<br>استورد الأسماء من Excel أو بالنسخ واللصق.', '<button class="btn" data-a="st-import">📥 استيراد الطلاب</button>');
+const noStudents = () => SCH() ? empty('grad', 'لا يوجد طلاب في هذا الصف بعد.<br>' + (ADMIN() ? 'أضف الطلاب من إدارة المدرسة.' : 'يُدخل مدير النظام أسماء الطلاب.'), ADMIN() ? `<button class="btn" data-a="adm-cls-open">${icon('school', 18)} طلاب هذا الصف</button>` : '')
+  : empty('grad', 'لا يوجد طلاب في هذا الصف بعد.<br>استورد الأسماء من Excel أو بالنسخ واللصق.', `<button class="btn" data-a="st-import">${icon('imp', 18)} استيراد الطلاب</button>`);
 
 // جدول الحضور: الأيام أعمدة (الأحدث أولاً) والضغط على الخانة يغيّر الحالة
+const dt2 = d => `${dayName(d)} ${parseYmd(d).getDate()}`;
 function attGrid(c) {
   if (!c.students.length) return noStudents();
   const days = attDays(c.id).reverse();
-  if (!days.length) return empty('📋', 'لم يُرصد أي يوم بعد.<br>اضغط <b>+</b> لرصد حضور اليوم: يُسجَّل الجميع حاضرين، ثم اضغط على خانة الغائب أو المتأخر لتغييرها.');
+  if (!days.length) return empty('list', 'لم يُرصد أي يوم بعد.<br>اضغط <b>+</b> لرصد حضور اليوم: يُسجَّل الجميع حاضرين، ثم اضغط على خانة الغائب أو المتأخر لتغييرها.');
   const st = attStats(c.id); const nc = noteCounts(c.id);
   return `<div class="gwrap" data-keep="att-${c.id}"><table class="sheet"><thead><tr>
-    <th class="nm hd"><div class="hd-in"><span>الطالب</span><span class="muted tiny">اضغط الخانة للتغيير</span></div></th>
+    <th class="nm hd"><div class="hd-in"><span>الطالب</span><span class="muted tiny">اضغط الخانة لتغيير الحالة</span></div></th>
     ${days.map(d => { const dt = parseYmd(d.date); return `<th class="colh" data-a="att-day" data-d="${d.date}"><span class="m">${MONTHS[dt.getMonth()]}</span><b>${dt.getDate()}</b><span class="dn">${dayName(d.date)}</span></th>`; }).join('')}
     </tr></thead><tbody>${c.students.map((s, i) => {
       const a = st.get(s.id);
       const extra = (a.A ? `<span class="tag a">غ ${a.A}</span>` : '') + (a.L ? `<span class="tag l">م ${a.L}</span>` : '');
       return `<tr><th class="nm">${nameCell(s, i, nc, extra)}</th>${days.map(d => { const v = d.recs[s.id];
-        return `<td><button class="cellb at-${v || 'none'}" data-a="att-cell" data-d="${d.date}" data-sid="${s.id}">${v ? ATT[v].s : '—'}</button></td>`; }).join('')}</tr>`;
+        return `<td><button class="cellb at-${v || 'none'}" data-a="att-cell" data-d="${d.date}" data-sid="${s.id}" aria-label="${h(s.name)}، ${dt2(d.date)}: ${v ? ATT[v].l : 'غير مرصود'}">${v ? ATT[v].s : '—'}</button></td>`; }).join('')}</tr>`;
     }).join('')}</tbody></table></div>`;
 }
 
@@ -428,27 +452,28 @@ const actsOfKind = (cid, kind) => actsOf(cid).filter(a => SCH() ? (kind === 'ca'
 function gradeGrid(c) {
   if (!c.students.length) return noStudents();
   const kind = gradeKind();
-  const sub = SCH() ? `<div class="seg-tabs gk"><button class="${kind === 'ca' ? 'on' : ''}" data-a="gk" data-k="ca">التقويم المستمر</button><button class="${kind === 'ex' ? 'on' : ''}" data-a="gk" data-k="ex">الأنشطة الإضافية</button></div>` : '';
+  const seg = SCH() ? `<div class="seg-tabs gk"><button class="${kind === 'ca' ? 'on' : ''}" data-a="gk" data-k="ca">التقويم المستمر</button><button class="${kind === 'ex' ? 'on' : ''}" data-a="gk" data-k="ex">الأنشطة الإضافية</button></div>` : '';
   const acts = actsOfKind(c.id, kind);
+  const sub = `<div class="gridbar">${seg || '<span class="grow"></span>'}${acts.length ? `<button class="bar-btn" data-a="grades-export" aria-label="تصدير الدرجات">${icon('download', 20)}<span>تصدير</span></button><button class="bar-btn" data-a="grades-xl" aria-label="Excel">${icon('sheet', 20)}<span>Excel</span></button>` : ''}</div>`;
   if (!acts.length) return sub + (SCH() && kind === 'ca'
-    ? empty('📋', 'لم يحدد مدير النظام أنشطة التقويم المستمر لهذه المادة بعد.')
-    : empty('📝', 'لا توجد أنشطة أو اختبارات بعد.<br>اضغط <b>+</b> لإضافة نشاط ثم ارصد الدرجات، أو استوردها من Excel.', '<button class="btn sec" data-a="grades-import">📥 استيراد الدرجات من Excel</button>'));
+    ? empty('list', 'لم يحدد مدير النظام أنشطة التقويم المستمر لهذه المادة بعد.')
+    : empty('clipboard', 'لا توجد أنشطة أو اختبارات بعد.<br>اضغط <b>+</b> لإضافة نشاط ثم ارصد الدرجات، أو استوردها من Excel.', `<button class="btn sec" data-a="grades-import">${icon('imp', 18)} استيراد الدرجات من Excel</button>`));
   const nc = noteCounts(c.id);
   const isCA = SCH() && kind === 'ca';
   const caMax = acts.reduce((n, a) => n + (Number(a.max) || 0), 0);
-  return sub + `<div class="gwrap" data-keep="gr-${c.id}-${kind}"><table class="sheet"><thead><tr>
-    <th class="nm hd"><div class="hd-in"><span>الطالب</span><span><button class="btn sm ghost" data-a="grades-export">📄 تصدير</button><button class="btn sm ghost" data-a="grades-xl">📊 Excel</button></span></div></th>
-    ${acts.map(a => `<th class="colh act" data-a="act-open" data-aid="${a.id}"><b class="an">${h(a.name)}</b><span class="m">${fmtN(Number(a.max))} درجات</span><span class="dn">${isCA ? '🔒' : a.date ? fmtD(a.date).slice(0, 5) : ''}</span></th>`).join('')}
+  return sub + `<div class="gwrap has-bar" data-keep="gr-${c.id}-${kind}"><table class="sheet"><thead><tr>
+    <th class="nm hd"><div class="hd-in"><span>الطالب</span></div></th>
+    ${acts.map(a => `<th class="colh act" data-a="act-open" data-aid="${a.id}"><b class="an">${h(a.name)}</b><span class="m">من ${fmtN(Number(a.max))}</span><span class="dn">${isCA ? icon('lock', 12) : a.date ? fmtD(a.date).slice(0, 5) : ''}</span></th>`).join('')}
     ${isCA ? `<th class="colh tot-h"><b class="an">المجموع</b><span class="m">من ${fmtN(caMax)}</span></th>` : ''}
     </tr></thead><tbody>${c.students.map((s, i) => {
       const t = totalOf(acts, s.id);
-      const extra = isCA ? '' : t.graded ? `<span class="tot">${fmtN(t.sum)}/${fmtN(t.mx)}</span>${t.pct == null ? '' : `<span class="pct ${pctClass(t.pct)}">${fmtN(t.pct)}%</span>`}` : '<span class="tot">لم يُرصد بعد</span>';
+      const extra = t.graded ? `<span class="tot ${pctClass(t.pct)}">${fmtN(t.sum)}/${fmtN(t.mx)}</span>${t.pct == null ? '' : `<span class="pct ${pctClass(t.pct)}">${fmtN(t.pct)}%</span>`}` : '<span class="tot">لم يُرصد بعد</span>';
       return `<tr><th class="nm">${nameCell(s, i, nc, extra)}</th>${acts.map(a => {
-        const g = a.grades[s.id]; let cls = 'none', txt = '—';
-        if (g?.s) { cls = 'st-' + g.s; txt = GS[g.s].s; }
-        else if (g?.v != null) { const max = Number(a.max) || 0; cls = pctClass(max ? (g.v / max) * 100 : 0) + (Number(g.v) > max ? ' over' : ''); txt = `${fmtN(g.v)} / ${fmtN(max)}`; }
-        return `<td><button class="cellb gr ${cls}" data-a="cell" data-sid="${s.id}" data-aid="${a.id}" data-r="${i}" data-c="${acts.indexOf(a)}">${txt}</button></td>`; }).join('')}
-      ${isCA ? `<td><div class="cellb tot-c ${t.graded ? pctClass(caMax ? t.sum / caMax * 100 : 0) : 'none'}">${t.graded ? `<b>${fmtN(t.sum)}</b> / ${fmtN(caMax)}` : '—'}</div></td>` : ''}</tr>`;
+        const g = a.grades[s.id]; let cls = 'none', txt = '—', lbl = 'لم تُرصد', f = 0;
+        if (g?.s) { cls = 'st-' + g.s; txt = GS[g.s].s; lbl = GS[g.s].l; }
+        else if (g?.v != null) { const max = Number(a.max) || 0; cls = pctClass(max ? (g.v / max) * 100 : 0) + (Number(g.v) > max ? ' over' : ''); f = max ? Math.min(1, g.v / max) : 0; txt = fmtN(g.v); lbl = `${fmtN(g.v)} من ${fmtN(max)}`; }
+        return `<td><button class="cellb gr ${cls}" data-a="cell" data-sid="${s.id}" data-aid="${a.id}" data-r="${i}" data-c="${acts.indexOf(a)}" style="--f:${f.toFixed(2)}" aria-label="${h(s.name)}، ${h(a.name)}: ${lbl}">${txt}</button></td>`; }).join('')}
+      ${isCA ? `<td class="tot-td"><div class="cellb gr tot-c ${t.graded ? pctClass(caMax ? t.sum / caMax * 100 : 0) : 'none'}" style="--f:${caMax ? Math.min(1, t.sum / caMax).toFixed(2) : 0}">${t.graded ? fmtN(t.sum) : '—'}</div></td>` : ''}</tr>`;
     }).join('')}</tbody></table></div>`;
 }
 
@@ -456,24 +481,24 @@ function gradeGrid(c) {
 function tabStudents(c) {
   const edit = SCH() ? false : !!view.edit; const nc = noteCounts(c.id);
   const bdays = new Map(upcomingBdays().map(x => [x.s.id, x.nb]));
-  const tb = SCH() ? (ADMIN() ? `<div class="toolbar"><button class="btn sm sec" data-a="adm-cls-open">🏫 إدارة طلاب الصف وصورهم</button></div>`
+  const tb = SCH() ? (ADMIN() ? `<div class="toolbar"><button class="btn sm sec" data-a="adm-cls-open">${icon('school', 18)} إدارة طلاب الصف وصورهم</button></div>`
       : `<p class="small muted" style="margin:0 4px 10px">أسماء الطلاب وصورهم يُدخلها مدير النظام.</p>`) : `<div class="toolbar">
-    <button class="btn sm sec" data-a="st-import">📥 استيراد</button>
+    <button class="btn sm sec" data-a="st-import">${icon('imp', 18)} استيراد</button>
     <button class="btn sm ${edit ? '' : 'sec'}" data-a="st-edit-mode">${icon('sort', 18)} ${edit ? 'تم' : 'ترتيب وتعديل'}</button>
     ${edit ? '<button class="btn sm sec" data-a="st-sort-az">ترتيب أبجدي</button>' : ''}</div>`;
   if (!c.students.length) return `<div class="pad">${tb}${noStudents()}</div>`;
   return `<div class="pad" data-keep="st-${c.id}">${tb}<div class="card tight list">${c.students.map((s, i) => {
     const n = nc[s.id]; const bd = bdays.get(s.id);
-    const meta = [bd ? `<span class="pill bd">🎂 ${daysText(bd.days)}</span>` : '', n ? ptsChip(n.pts, true) : '', n?.pos ? `<span class="pill pos">👍 ${n.pos}</span>` : '', n?.imp ? `<span class="pill imp">✋ ${n.imp}</span>` : ''].join('');
+    const meta = [bd ? `<span class="pill bd">${icon('cake', 13)}${daysText(bd.days)}</span>` : '', n ? ptsChip(n.pts, true) : '', n?.pos ? `<span class="pill pos">${icon('thumb', 13)}${n.pos}</span>` : '', n?.imp ? `<span class="pill imp">${icon('hand', 13)}${n.imp}</span>` : ''].join('');
     return `<div class="item"><span class="idx">${i + 1}</span>
-      ${!SCH() || ADMIN() ? `<button class="avb" data-a="cam" data-sid="${s.id}" aria-label="تصوير">${avatar(s)}${photoOf(s.id) ? '' : '<span class="camdot">📷</span>'}</button>` : avatar(s)}
+      ${!SCH() || ADMIN() ? `<button class="avb" data-a="cam" data-sid="${s.id}" aria-label="تصوير">${avatar(s)}${photoOf(s.id) ? '' : `<span class="camdot">${icon('camera', 12)}</span>`}</button>` : avatar(s)}
       <div class="grow" ${edit ? '' : `data-a="st-open" data-sid="${s.id}" style="cursor:pointer"`}><div class="name wrapname">${h(s.name)}</div>${meta ? `<div class="row wrap" style="gap:4px;margin-top:2px">${meta}</div>` : ''}</div>
       ${edit ? `<button class="mini-btn" data-a="st-up" data-sid="${s.id}" ${i === 0 ? 'disabled style="opacity:.3"' : ''} aria-label="أعلى">${icon('up', 18)}</button>
         <button class="mini-btn" data-a="st-down" data-sid="${s.id}" ${i === c.students.length - 1 ? 'disabled style="opacity:.3"' : ''} aria-label="أسفل">${icon('down', 18)}</button>
         <button class="mini-btn" data-a="st-edit" data-sid="${s.id}" aria-label="تعديل">${icon('edit', 18)}</button>
         <button class="mini-btn" data-a="st-del" data-sid="${s.id}" style="color:var(--a)" aria-label="حذف">${icon('trash', 18)}</button>`
-        : `<button class="mini-btn pos" data-a="note-q" data-sid="${s.id}" data-type="pos" aria-label="ملاحظة إيجابية">👍</button>
-        <button class="mini-btn imp" data-a="note-q" data-sid="${s.id}" data-type="imp" aria-label="ملاحظة تحتاج تحسين">✋</button>`}
+        : `<button class="mini-btn pos" data-a="note-q" data-sid="${s.id}" data-type="pos" aria-label="ملاحظة إيجابية">${icon('thumb', 20)}</button>
+        <button class="mini-btn imp" data-a="note-q" data-sid="${s.id}" data-type="imp" aria-label="ملاحظة تحتاج تحسين">${icon('hand', 20)}</button>`}
     </div>`;
   }).join('')}</div></div>`;
 }
@@ -486,9 +511,9 @@ function vAct() {
   if (!c || !a) { view = { name: 'home', id: view.cid, tab: 'grades', gk: view.gk }; return vHome(); }
   const st = actStats(a, c.students); const max = Number(a.max) || 0;
   const locked = SCH() && a.kind === 'ca';
-  return top({ title: a.name, sub: `من ${fmtN(max)}${a.date ? ' · ' + fmtD(a.date) : ''}${locked ? ' · تقويم مستمر 🔒' : ''} · ${c.name}`, back: true,
+  return top({ title: a.name, sub: `من ${fmtN(max)}${a.date ? ' · ' + fmtD(a.date) : ''}${locked ? ' · تقويم مستمر' : ''} · ${c.name}`, back: true,
     right: locked ? '' : `<button class="icon-btn" data-a="act-menu" aria-label="خيارات">${icon('more')}</button>` }) +
-  `<div class="page"><div class="card"><div class="stats">
+  `<div class="page act"><div class="card"><div class="stats six">
     <div class="stat"><b>${st.avg == null ? '—' : fmtN(st.avg)}</b><span>المتوسط</span></div>
     <div class="stat"><b>${st.max == null ? '—' : fmtN(st.max)}</b><span>الأعلى</span></div>
     <div class="stat"><b>${st.min == null ? '—' : fmtN(st.min)}</b><span>الأدنى</span></div>
@@ -502,7 +527,7 @@ function vAct() {
     return `<div class="item"><span class="idx">${i + 1}</span><div class="grow name wrapname">${h(s.name)}</div>
       <input class="gin ${bad ? 'bad' : ''}" data-fk="g-${s.id}" data-ch="g-in" data-sid="${s.id}" inputmode="decimal" enterkeyhint="next" autocomplete="off"
         value="${dis ? '' : h(fmtN(g.v))}" placeholder="${dis ? GS[g.s].s : '—'}" aria-label="درجة ${h(s.name)}">
-      ${['A', 'L', 'E'].map(k => `<button class="st-btn ${k} ${g.s === k ? 'on' : ''}" data-a="g-st" data-sid="${s.id}" data-s="${k}" title="${GS[k].l}">${GS[k].s}</button>`).join('')}</div>`;
+      <div class="st-set" role="group" aria-label="حالة ${h(s.name)}">${['A', 'L', 'E'].map(k => `<button class="st-btn ${k} ${g.s === k ? 'on' : ''}" data-a="g-st" data-sid="${s.id}" data-s="${k}" title="${GS[k].l}" aria-label="${GS[k].l}" aria-pressed="${g.s === k}">${GS[k].s}</button>`).join('')}</div></div>`;
   }).join('')}</div>
   <div class="legend"><span>غ غائب</span><span>م متأخر</span><span>مع لا يستحق</span><span>كل الحالات تُحسب صفراً</span></div></div>`;
 }
@@ -515,30 +540,33 @@ function vStudent() {
   const nb = nextBday(s.birth); const notes = notesOf(c.id, s.id); const T = { pos: tplItems('pos'), imp: tplItems('imp') };
   const myPts = notes.reduce((n, x) => n + signedPts(x), 0);
   const canEdit = !SCH() || ADMIN();
-  return top({ title: s.name, sub: c.name, back: true, right: (SCH() && ADMIN() ? `<button class="icon-btn" data-a="adm-st-report" data-sid="${s.id}" aria-label="التقرير الشامل"><span class="emo">📑</span></button>` : '') + (canEdit ? `<button class="icon-btn" data-a="${SCH() ? 'adm-st-edit' : 'st-edit'}" data-sid="${s.id}" aria-label="تعديل">${icon('edit')}</button>` : '') }) +
-  `<div class="page">
+  return top({ title: s.name, sub: c.name, back: true, right: (SCH() && ADMIN() ? `<button class="icon-btn" data-a="adm-st-report" data-sid="${s.id}" aria-label="التقرير الشامل">${icon('file')}</button>` : '') + (canEdit ? `<button class="icon-btn" data-a="${SCH() ? 'adm-st-edit' : 'st-edit'}" data-sid="${s.id}" aria-label="تعديل">${icon('edit')}</button>` : '') }) +
+  `<div class="page student"><div class="col">
     <div class="card"><div class="profile-head">
-      ${canEdit ? `<button data-a="photo" aria-label="تغيير الصورة" style="position:relative">${avatar(s, 'lg')}<span style="position:absolute;bottom:-2px;left:-2px;background:var(--card);border-radius:50%;width:28px;height:28px;display:grid;place-items:center;box-shadow:var(--sh)">📷</span></button>` : avatar(s, 'lg')}
+      ${canEdit ? `<button class="avb" data-a="photo" aria-label="تغيير الصورة">${avatar(s, 'lg')}<span class="camdot lg">${icon('camera', 16)}</span></button>` : avatar(s, 'lg')}
       <div class="grow"><dl class="kv">
         <dt>تاريخ الميلاد</dt><dd>${s.birth ? `${fmtD(s.birth)} <span class="muted small">(${ageOf(s.birth)} سنة)</span>` : '<span class="muted">—</span>'}</dd>
         ${nb ? `<dt>عيد الميلاد</dt><dd>${daysText(nb.days)}</dd>` : ''}
         <dt>ولي الأمر</dt><dd dir="ltr" style="text-align:right">${h(s.phone || '—')}</dd></dl>
-        ${s.phone ? `<div class="row" style="margin-top:8px"><a class="btn sm sec" href="tel:${h(normDigits(s.phone).replace(/[^\d+]/g, ''))}">${icon('phone', 16)} اتصال</a><button class="btn sm sec" data-a="wa-free" style="color:#128c7e">${icon('wa', 16)} واتساب</button></div>` : ''}
-      </div></div>${s.info ? `<p class="small" style="margin:10px 0 0;background:var(--bg);padding:8px 10px;border-radius:10px">${h(s.info)}</p>` : ''}</div>
+        ${s.phone ? `<div class="row" style="margin-top:8px"><a class="btn sm sec" href="tel:${h(normDigits(s.phone).replace(/[^\d+]/g, ''))}">${icon('phone', 16)} اتصال</a><button class="btn sm sec" data-a="wa-free">${icon('wa', 16)} واتساب</button></div>` : ''}
+      </div></div>${s.info ? `<p class="small info">${h(s.info)}</p>` : ''}</div>
 
     <div class="card"><div class="stats">
       <div class="stat"><b style="color:var(--p)">${att.P}</b><span>حضور</span></div><div class="stat"><b style="color:var(--a)">${att.A}</b><span>غياب</span></div>
       <div class="stat"><b style="color:var(--l)">${att.L}</b><span>تأخر</span></div><div class="stat"><b>${att.E}</b><span>بعذر</span></div>
       <div class="stat"><b>${fmtN(tot.sum)}<small class="muted">/${fmtN(tot.mx)}</small></b><span>المجموع</span></div><div class="stat"><b>${tot.pct == null ? '—' : fmtN(tot.pct) + '%'}</b><span>النسبة</span></div></div>
-      <button class="btn sec block" style="margin-top:10px" data-a="st-report">📄 تقرير الطالب PDF</button></div>
+      <button class="btn sec block" style="margin-top:10px" data-a="st-report">${icon('file', 18)} تقرير الطالب PDF</button></div>
 
-    <div class="card row" style="justify-content:space-between"><div><b>نقاط السلوك</b><div class="muted small">👍 ${notes.filter(n => n.type === 'pos').length} إيجابية · ✋ ${notes.filter(n => n.type === 'imp').length} تحتاج تحسين</div></div><span class="pts big ${myPts > 0 ? 'pos' : myPts < 0 ? 'imp' : 'zero'}">⭐ ${fmtSigned(myPts) || '0'}</span></div>
+    <div class="card row" style="justify-content:space-between"><div><b>نقاط السلوك</b><div class="muted small">${notes.filter(n => n.type === 'pos').length} إيجابية · ${notes.filter(n => n.type === 'imp').length} تحتاج تحسين</div></div><span class="pts big ${myPts > 0 ? 'pos' : myPts < 0 ? 'imp' : 'zero'}">${icon('star', 18)}${fmtSigned(myPts) || '0'}</span></div>
+    ${att.A + att.L ? `<div class="sec-title"><span>أيام الغياب والتأخر</span></div><div class="card small">
+      ${att.dates.A.length ? `<div><b style="color:var(--a)">غياب:</b> ${att.dates.A.map(fmtD).join('، ')}</div>` : ''}
+      ${att.dates.L.length ? `<div style="margin-top:4px"><b style="color:var(--l)">تأخر:</b> ${att.dates.L.map(fmtD).join('، ')}</div>` : ''}</div>` : ''}</div><div class="col">
     <div class="sec-title"><span>ملاحظة سريعة</span><button class="btn sm ghost" data-a="go" data-v="settings" data-sec="notes">تخصيص الملاحظات والنقاط</button></div>
-    <div class="card"><div class="small muted" style="margin-bottom:6px">إيجابية</div><div class="chips">${T.pos.map((t, i) => `<button class="chip pos" data-a="note-add" data-type="pos" data-i="${i}">👍 ${h(t.t)} <b>+${fmtN(t.p)}</b></button>`).join('')}</div>
-      <div class="small muted" style="margin:10px 0 6px">تحتاج تحسين</div><div class="chips">${T.imp.map((t, i) => `<button class="chip imp" data-a="note-add" data-type="imp" data-i="${i}">✋ ${h(t.t)} <b>−${fmtN(t.p)}</b></button>`).join('')}</div>
+    <div class="card"><div class="small muted" style="margin-bottom:6px">إيجابية</div><div class="chips">${T.pos.map((t, i) => `<button class="chip pos" data-a="note-add" data-type="pos" data-i="${i}">${h(t.t)} <b>+${fmtN(t.p)}</b></button>`).join('')}</div>
+      <div class="small muted" style="margin:10px 0 6px">تحتاج تحسين</div><div class="chips">${T.imp.map((t, i) => `<button class="chip imp" data-a="note-add" data-type="imp" data-i="${i}">${h(t.t)} <b>−${fmtN(t.p)}</b></button>`).join('')}</div>
       <div class="row" style="margin-top:12px;background:var(--card2);border-radius:12px;padding:8px 10px"><div class="grow small"><b>عدد النقاط</b><div class="muted tiny">اتركه فارغاً لاستخدام نقاط الملاحظة</div></div>
         <input class="inp" id="pf-ov" inputmode="decimal" placeholder="تلقائي" style="width:86px;text-align:center;min-height:38px;padding:4px"></div>
-      <div class="chips" style="margin-top:10px"><button class="chip add" data-a="note-custom">✏️ ملاحظة مخصصة</button></div></div>
+      <div class="chips" style="margin-top:10px"><button class="chip add" data-a="note-custom">${icon('edit', 16)} ملاحظة مخصصة</button></div></div>
 
     ${notes.length ? `<div class="sec-title"><span>سجل الملاحظات (${notes.length})</span></div><div class="card">${notes.map(n => `<div class="note"><span class="dot ${n.type}"></span>
       <div class="grow"><div>${h(n.text)} <span class="pts ${n.type}">${fmtSigned(signedPts(n))}</span></div><div class="tiny muted">${dayName(n.date)} ${fmtD(n.date)}</div></div>
@@ -550,10 +578,7 @@ function vStudent() {
     ${acts.length ? `<div class="sec-title"><span>الدرجات</span></div><div class="card tight list">${acts.map(a => { const v = cellView(a.grades[s.id]);
       return `<div class="item click" data-a="cell" data-sid="${s.id}" data-aid="${a.id}"><div class="grow">${h(a.name)} <span class="muted tiny">${a.date ? fmtD(a.date) : ''}</span></div><b class="${v.c}">${h(v.t) || '—'}</b><span class="muted small">/ ${fmtN(Number(a.max))}</span></div>`; }).join('')}</div>` : ''}
 
-    ${att.A + att.L ? `<div class="sec-title"><span>أيام الغياب والتأخر</span></div><div class="card small">
-      ${att.dates.A.length ? `<div><b style="color:var(--a)">غياب:</b> ${att.dates.A.map(fmtD).join('، ')}</div>` : ''}
-      ${att.dates.L.length ? `<div style="margin-top:4px"><b style="color:var(--l)">تأخر:</b> ${att.dates.L.map(fmtD).join('، ')}</div>` : ''}</div>` : ''}
-  </div>`;
+  </div></div>`;
 }
 
 // ---------- المتابعة ----------
@@ -565,7 +590,7 @@ function vRisk() {
       <div class="card tight list">${g.list.map(x => `<div class="item click" data-a="st-open" data-cid="${g.c.id}" data-sid="${x.s.id}">${avatar(x.s)}<div class="grow"><div class="name wrapname">${h(x.s.name)}</div>
       <div class="row wrap" style="gap:4px">${x.why.map(w => `<span class="pill ${w.c}">${h(w.t)}</span>`).join('')}</div></div>
       ${x.s.phone ? `<button class="mini-btn wa" data-a="risk-wa" data-cid="${g.c.id}" data-sid="${x.s.id}">${icon('wa', 18)}</button>` : ''}</div>`).join('')}</div>`).join('')
-      : empty('🌟', 'لا يوجد طلاب ضمن معايير المتابعة حالياً.')}</div>`;
+      : empty('sparkles', 'لا يوجد طلاب ضمن معايير المتابعة حالياً.')}</div>`;
 }
 
 // ---------- أعياد الميلاد ----------
@@ -576,11 +601,11 @@ function vBdays() {
   let lastM = -1;
   return top({ title: 'أعياد الميلاد', sub: `التنبيه قبل ${S().bdayDays ?? 3} أيام`, back: true, right: `<button class="icon-btn" data-a="go" data-v="settings" aria-label="الإعدادات">${icon('gear')}</button>` }) +
   `<div class="page">${withB.length ? `<div class="card tight list">${withB.map(x => {
-    const m = parseYmd(x.nb.date).getMonth(); const hdr = m !== lastM ? `<div class="item" style="background:var(--bg);font-weight:700;padding:6px 12px">${MONTHS[m]}</div>` : ''; lastM = m;
+    const m = parseYmd(x.nb.date).getMonth(); const hdr = m !== lastM ? `<div class="item month">${MONTHS[m]}</div>` : ''; lastM = m;
     const soon = x.nb.days <= (S().bdayDays ?? 3);
     return hdr + `<div class="item click" data-a="st-open" data-cid="${x.c.id}" data-sid="${x.s.id}">${avatar(x.s)}<div class="grow"><div class="name wrapname">${h(x.s.name)}</div><div class="tiny muted">${h(x.c.name)} · ${fmtD(x.s.birth)} · يكمل ${x.nb.age} سنة</div></div>
-      <span class="pill" ${soon ? 'style="background:#fce7f3;color:#be185d"' : ''}>${daysText(x.nb.days)}</span></div>`;
-  }).join('')}</div>` : empty('🎂', 'لم تُسجَّل تواريخ ميلاد بعد. أضفها عند الاستيراد أو من ملف الطالب.')}
+      <span class="pill ${soon ? 'bd' : ''}">${daysText(x.nb.days)}</span></div>`;
+  }).join('')}</div>` : empty('cake', 'لم تُسجَّل تواريخ ميلاد بعد. أضفها عند الاستيراد أو من ملف الطالب.')}
   ${without.length ? `<p class="muted small center">${without.length} طالب بدون تاريخ ميلاد</p>` : ''}</div>`;
 }
 
@@ -589,7 +614,7 @@ function vSettings() {
   const s = S(); const t = s.teacher || {}; const T = s.notes || { pos: [], imp: [] }; const wa = s.wa || {};
   const fld = (label, k, val, opt = {}) => `<div class="field"><label>${label}</label><input class="inp" data-ch="set" data-k="${k}" ${opt.num ? 'inputmode="numeric" data-num="1"' : ''} ${opt.dir ? `dir="${opt.dir}"` : ''} value="${h(val ?? '')}" placeholder="${h(opt.ph || '')}"></div>`;
   const area = (label, k, val) => `<div class="field"><label>${label}</label><textarea class="inp" style="min-height:96px" data-ch="set" data-k="${k}">${h(val || '')}</textarea></div>`;
-  const tplList = type => `<div class="card tight list">${tplItems(type).map((x, i) => `<div class="item"><span>${type === 'pos' ? '👍' : '✋'}</span><div class="grow">${h(x.t)}</div><span class="pts ${type}">${type === 'pos' ? '+' : '−'}${fmtN(x.p)}</span>
+  const tplList = type => `<div class="card tight list">${tplItems(type).map((x, i) => `<div class="item"><span class="g-ic ${type}">${icon(type === 'pos' ? 'thumb' : 'hand', 18)}</span><div class="grow">${h(x.t)}</div><span class="pts ${type}">${type === 'pos' ? '+' : '−'}${fmtN(x.p)}</span>
     <button class="mini-btn" data-a="tpl-edit" data-type="${type}" data-i="${i}" aria-label="تعديل">${icon('edit', 16)}</button><button class="mini-btn" data-a="tpl-del" data-type="${type}" data-i="${i}" aria-label="حذف">${icon('trash', 16)}</button></div>`).join('')}
     <button class="item click" style="width:100%;color:var(--pr-d);font-weight:700" data-a="tpl-add" data-type="${type}">${icon('plus', 18)} إضافة ملاحظة ${type === 'pos' ? 'إيجابية' : 'تحتاج تحسين'}</button></div>`;
   const anyClass = (y, tid) => Object.values(store.state.classes).some(c => c.y === y && (!tid || c.t === tid));
@@ -634,12 +659,12 @@ function vSettings() {
 
   ${SCH() ? '' : `<div class="sec-title" style="color:var(--a)">البدء من جديد</div><div class="card" style="border:1.5px solid var(--a)">
     <p class="small" style="margin-top:0">عند الانتقال إلى مدرسة أخرى: يحذف <b>جميع</b> الصفوف والطلاب والحضور والدرجات والملاحظات والصور والإعدادات، ويبقى حسابك والنسخ الاحتياطية كما هي. تُحفظ نسخة تلقائياً قبل الحذف، فتستطيع التراجع من قسم النسخ الاحتياطي.</p>
-    <div class="row"><button class="btn sec grow" data-a="cbk-save">☁️ حفظ نسخة أولاً</button><button class="btn danger grow" data-a="wipe-all">${icon('trash', 18)} حذف جميع البيانات</button></div></div>`}
+    <div class="row"><button class="btn sec grow" data-a="cbk-save">${icon('cloud', 18)} حفظ نسخة أولاً</button><button class="btn danger grow" data-a="wipe-all">${icon('trash', 18)} حذف جميع البيانات</button></div></div>`}
 
   <div class="sec-title">الحساب والتطبيق</div><div class="card">
     <div class="row"><div class="grow"><b>${store.mode === 'demo' ? 'الوضع التجريبي' : h(store.username)}</b><div class="small">${syncBadge()}</div></div>
     <button class="btn sm sec" data-a="logout">${store.mode === 'demo' ? 'خروج' : 'تسجيل الخروج'}</button></div>
-    <button class="btn sec block" style="margin-top:12px" data-a="install">📲 تثبيت التطبيق على الجوال</button>
+    <button class="btn sec block" style="margin-top:12px" data-a="install">${icon('mobile', 18)} تثبيت التطبيق على الجوال</button>
     <p class="muted tiny center" style="margin:10px 0 0">سجل الدرجات · الإصدار ${APP_VERSION}</p></div>
   </div>`;
 }
@@ -657,18 +682,18 @@ function accountSection() {
   return `<div class="sec-title">حسابي</div><div class="card">
     <div class="row"><div class="grow"><b>${h(m.name || '')}</b><div class="small muted" dir="ltr" style="text-align:right">${h(m.username || store.username)}</div></div>
       <span class="pill ${m.role === 'admin' ? 'p' : ''}">${m.role === 'admin' ? 'مدير النظام' : 'معلم'}</span></div>
-    <div class="small" style="margin-top:8px">⏳ ${untilText(m)}</div>
+    <div class="small row" style="margin-top:8px;gap:6px">${icon('clock', 16)} ${untilText(m)}</div>
     <div class="small muted" style="margin-top:6px">${cls.length ? 'صفوفي: ' + cls.map(c => h(c.name)).join('، ') : 'لا توجد صفوف مسندة'}</div>
     <div class="small muted" style="margin-top:4px">المدرسة: ${h(S().teacher?.school || '')} · ${h(curTerm()?.name || '')}</div>
-    <div class="row" style="margin-top:12px">${ADMIN() ? '<button class="btn grow" data-a="go" data-v="admin">🏫 إدارة المدرسة</button>' : ''}<button class="btn sec grow" data-a="pw-change">🔑 تغيير كلمة المرور</button></div>
-    <button class="btn ghost sm block" style="margin-top:8px" data-a="migrate-now">🔄 نقل درجاتي السابقة إلى السجل المشترك</button></div>`;
+    <div class="row" style="margin-top:12px">${ADMIN() ? `<button class="btn grow" data-a="go" data-v="admin">${icon('school', 18)} إدارة المدرسة</button>` : ''}<button class="btn sec grow" data-a="pw-change">${icon('key', 18)} تغيير كلمة المرور</button></div>
+    <button class="btn ghost sm block" style="margin-top:8px" data-a="migrate-now">${icon('refresh', 16)} نقل درجاتي السابقة إلى السجل المشترك</button></div>`;
 }
 function publishSection() {
   const P = SC.publisher;
-  const st = P.status === 'error' ? `<span style="color:var(--a)">⚠️ ${h(P.error)}</span>`
-    : P.status === 'syncing' ? '🔄 جارٍ النشر…'
-    : P.status === 'ok' ? (() => { const d = new Date(P.last); return `✅ البوابة محدّثة (${pad(d.getHours())}:${pad(d.getMinutes())})`; })()
-    : '⏳ ينتظر تحميل البيانات';
+  const st = P.status === 'error' ? `<span class="st-l a">${icon('alert', 18)} ${h(P.error)}</span>`
+    : P.status === 'syncing' ? `<span class="st-l">${icon('refresh', 18)} جارٍ النشر…</span>`
+    : P.status === 'ok' ? (() => { const d = new Date(P.last); return `<span class="st-l p">${icon('ok', 18)} البوابة محدّثة (${pad(d.getHours())}:${pad(d.getMinutes())})</span>`; })()
+    : `<span class="st-l">${icon('hourglass', 18)} ينتظر تحميل البيانات</span>`;
   return `<div class="sec-title">بوابة الدرجات</div><div class="card">
     <p class="small muted" style="margin-top:0">درجات التقويم المستمر ومجموعها، والأنشطة الإضافية، والملاحظات السريعة (نصاً بلا نقاط) تُنشر تلقائياً في <a href="${PORTAL_URL}" target="_blank" rel="noopener">بوابة الدرجات</a>، في تبويب مادتك. يطّلع عليها الطالب وولي الأمر بالرقم السري نفسه لكل المواد. الحضور والغياب لا يُنشر.</p>
     <div class="row"><div class="grow small">${st}</div><button class="btn sm sec" data-a="pub-now">نشر الآن</button></div></div>`;
@@ -733,7 +758,7 @@ function admClasses() {
     <div class="card tight list">${rows || '<div class="item muted">لا توجد صفوف بعد</div>'}
     <button class="item click" style="width:100%;color:var(--pr-d);font-weight:700" data-a="adm-cls-add">${icon('plus', 18)} صف جديد</button></div>
     ${total ? `<div class="small muted" style="margin:4px 4px 8px">مجموع الطلاب: ${total} · بلا رقم ولي أمر: ${Object.values(SD().students).filter(s => !s.phone).length}</div>
-    <div class="row wrap" style="gap:6px"><button class="btn sm sec" data-a="adm-cards" data-id="">🖨️ بطاقات الدخول لكل الطلاب</button><button class="btn sm sec" data-a="adm-phones" data-id="">📱 أرقام أولياء الأمور</button></div>` : ''}`;
+    <div class="row wrap" style="gap:6px"><button class="btn sm sec" data-a="adm-cards" data-id="">${icon('print', 18)} بطاقات الدخول لكل الطلاب</button><button class="btn sm sec" data-a="adm-phones" data-id="">${icon('phone', 18)} أرقام أولياء الأمور</button></div>` : ''}`;
 }
 function vAdminClass(cid) {
   const c = setupNow().classes.find(x => x.id === cid);
@@ -741,28 +766,28 @@ function vAdminClass(cid) {
   const list = studentsOfClass(cid);
   const teach = staffList().flatMap(m => (m.pairs || []).filter(p => p.startsWith(cid + '~')).map(p => `${setupNow().subjects.find(x => x.id === p.split('~')[1])?.name || ''}: ${m.name}`));
   return top({ title: `طلاب الصف ${c.name}`, sub: `${list.length} طالب`, back: true }) + `<div class="page">
-    <div class="toolbar"><button class="btn sm" data-a="adm-st-add">➕ طالب</button><button class="btn sm sec" data-a="adm-st-import">📥 استيراد</button>
-      <button class="btn sm sec" data-a="adm-st-az">🔤 ترتيب أبجدي</button><button class="btn sm sec" data-a="adm-cards" data-id="${cid}">🖨️ بطاقات الدخول</button>
-      <button class="btn sm sec" data-a="adm-reports">📑 تقارير الطلاب</button>
-      ${list.length ? `<button class="btn sm sec" data-a="adm-phones" data-id="${cid}">📱 أرقام أولياء الأمور</button>` : ''}</div>
+    <div class="toolbar"><button class="btn sm" data-a="adm-st-add">${icon('plus', 18)} طالب</button><button class="btn sm sec" data-a="adm-st-import">${icon('imp', 18)} استيراد</button>
+      <button class="btn sm sec" data-a="adm-st-az">${icon('az', 18)} ترتيب أبجدي</button><button class="btn sm sec" data-a="adm-cards" data-id="${cid}">${icon('print', 18)} بطاقات الدخول</button>
+      <button class="btn sm sec" data-a="adm-reports">${icon('file', 18)} تقارير الطلاب</button>
+      ${list.length ? `<button class="btn sm sec" data-a="adm-phones" data-id="${cid}">${icon('phone', 18)} أرقام أولياء الأمور</button>` : ''}</div>
     ${teach.length ? `<p class="tiny muted" style="margin:0 4px 8px">المعلمون: ${teach.map(h).join(' · ')}</p>` : '<p class="tiny muted" style="margin:0 4px 8px">لم يُسند هذا الصف لأي معلم بعد (من تبويب المعلمين).</p>'}
     ${list.length ? `<div class="card tight list">${list.map((x, i) => `<div class="item"><span class="idx">${i + 1}</span>
-      <button class="avb" data-a="cam" data-sid="${x.id}" aria-label="صورة ${h(x.name)}">${avatar(x)}${photoOf(x.id) ? '' : '<span class="camdot">📷</span>'}</button>
+      <button class="avb" data-a="cam" data-sid="${x.id}" aria-label="صورة ${h(x.name)}">${avatar(x)}${photoOf(x.id) ? '' : `<span class="camdot">${icon('camera', 12)}</span>`}</button>
       <div class="grow"><div class="name wrapname">${h(x.name)}</div><div class="tiny muted">الرقم السري: <b dir="ltr" style="letter-spacing:1px">${h(SD().pins[x.id]?.pin || '—')}</b></div></div>
       <button class="mini-btn" data-a="adm-st-menu" data-sid="${x.id}" aria-label="خيارات ${h(x.name)}">${icon('more', 18)}</button></div>`).join('')}</div>`
-    : empty('👨‍🎓', 'لا يوجد طلاب في هذا الصف بعد.', '<button class="btn" data-a="adm-st-import">📥 استيراد الطلاب</button>')}</div>`;
+    : empty('grad', 'لا يوجد طلاب في هذا الصف بعد.', `<button class="btn" data-a="adm-st-import">${icon('imp', 18)} استيراد الطلاب</button>`)}</div>`;
 }
 function admSubjects() {
   const subs = setupNow().subjects;
   return `<p class="small muted">لكل مادة أنشطة التقويم المستمر الخاصة بها (مجموعها 60). يرصد المعلم الدرجات فيها ولا يستطيع تغيير أسمائها أو درجاتها، ويضيف ما يشاء في الأنشطة الإضافية.</p>
-    ${subs.map((x, i) => { const tot = (x.ca || []).reduce((n, a) => n + (Number(a.max) || 0), 0);
-      return `<div class="card"><div class="row"><b class="grow" style="font-size:1.05rem">${h(x.name)}</b>
+    <div class="cards">${subs.map((x, i) => { const tot = (x.ca || []).reduce((n, a) => n + (Number(a.max) || 0), 0);
+      return `<div class="card"><div class="row sub-h"><b class="grow" style="font-size:1.05rem">${h(x.name)}</b>
         <span class="pill ${tot === 60 ? 'p' : 'l'}">${fmtN(tot)} / 60</span>
-        <button class="mini-btn" data-a="adm-sub-move" data-id="${x.id}" data-d="-1" ${i === 0 ? 'disabled style="opacity:.3"' : ''}>${icon('up', 16)}</button>
-        <button class="mini-btn" data-a="adm-sub-move" data-id="${x.id}" data-d="1" ${i === subs.length - 1 ? 'disabled style="opacity:.3"' : ''}>${icon('down', 16)}</button>
+        <button class="mini-btn" data-a="adm-sub-move" data-id="${x.id}" data-d="-1" aria-label="أعلى" ${i === 0 ? 'disabled style="opacity:.3"' : ''}>${icon('up', 16)}</button>
+        <button class="mini-btn" data-a="adm-sub-move" data-id="${x.id}" data-d="1" aria-label="أسفل" ${i === subs.length - 1 ? 'disabled style="opacity:.3"' : ''}>${icon('down', 16)}</button>
         <button class="mini-btn" data-a="adm-sub-edit" data-id="${x.id}" aria-label="تعديل">${icon('edit', 16)}</button>
         <button class="mini-btn" data-a="adm-sub-del" data-id="${x.id}" style="color:var(--a)" aria-label="حذف">${icon('trash', 16)}</button></div>
-        <div class="tags" style="margin-top:8px">${(x.ca || []).map(a => `<span class="tag">${h(a.name)} <b>${fmtN(a.max)}</b></span>`).join('') || '<span class="muted small">لا توجد أنشطة تقويم بعد</span>'}</div></div>`; }).join('')}
+        <div class="tags" style="margin-top:8px">${(x.ca || []).map(a => `<span class="tag">${h(a.name)} <b>${fmtN(a.max)}</b></span>`).join('') || '<span class="muted small">لا توجد أنشطة تقويم بعد</span>'}</div></div>`; }).join('')}</div>
     <button class="btn block" data-a="adm-sub-edit" data-id="">${icon('plus', 18)} مادة جديدة</button>`;
 }
 // إسنادات المعلم مجمّعة حسب المادة: «اللغة العربية: 7/1 · 7/2 · 7/3»
@@ -780,17 +805,17 @@ function pairsSummary(pairs) {
 function admStaff() {
   const list = staffList();
   return `<p class="small muted">كل معلم يدخل باسم مستخدم وكلمة مرور خاصة، ويرى الصفوف والمواد المسندة إليه فقط. بعد تاريخ الانتهاء تُقفل كل صلاحياته حتى تمددها.</p>
-    ${list.map(m => { const [k, l] = staffState(m);
+    <div class="cards">${list.map(m => { const [k, l] = staffState(m);
       return `<div class="card"><div class="row"><div class="grow"><b>${h(m.name)}</b> <span class="tiny muted" dir="ltr">${h(m.username)}</span>
           <div class="tiny muted">${untilText(m)}</div></div>
         <span class="pill ${k === 'on' ? 'p' : 'a'}">${l}</span>${m.role === 'admin' ? '<span class="pill">مدير</span>' : ''}</div>
         ${pairsSummary(m.pairs || [])}
         <div class="row wrap" style="margin-top:10px;gap:6px">
           <button class="btn sm" data-a="adm-staff-edit" data-id="${m.id}">${icon('edit', 16)} الصفوف والمدة</button>
-          <button class="btn sm sec" data-a="adm-staff-show" data-id="${m.id}">👁️ بيانات الدخول</button>
-          <button class="btn sm sec" data-a="adm-staff-pw" data-id="${m.id}">🔑 كلمة مرور جديدة</button>
-          ${m.id === store.uid ? '' : `<button class="btn sm sec" data-a="adm-staff-toggle" data-id="${m.id}">${m.active === true ? '⏸ إيقاف' : '▶ تفعيل'}</button>
-          <button class="btn sm ghost" style="color:var(--a)" data-a="adm-staff-del" data-id="${m.id}">${icon('trash', 16)}</button>`}</div></div>`; }).join('')}
+          <button class="btn sm sec" data-a="adm-staff-show" data-id="${m.id}">${icon('eye', 16)} بيانات الدخول</button>
+          <button class="btn sm sec" data-a="adm-staff-pw" data-id="${m.id}">${icon('key', 16)} كلمة مرور جديدة</button>
+          ${m.id === store.uid ? '' : `<button class="btn sm sec" data-a="adm-staff-toggle" data-id="${m.id}">${m.active === true ? icon('pause', 16) + ' إيقاف' : icon('play', 16) + ' تفعيل'}</button>
+          <button class="btn sm ghost" style="color:var(--a)" data-a="adm-staff-del" data-id="${m.id}" aria-label="حذف الحساب">${icon('trash', 16)}</button>`}</div></div>`; }).join('')}</div>
     <button class="btn block" data-a="adm-staff-edit" data-id="">${icon('plus', 18)} حساب معلم جديد</button>`;
 }
 function admSchool() {
@@ -801,13 +826,13 @@ function admSchool() {
     <button class="btn block" data-a="adm-school-save">حفظ</button></div>
   <div class="sec-title">بدء فصل دراسي جديد</div><div class="card">
     <p class="small muted" style="margin-top:0">يبدأ كل المعلمين صفحة جديدة: درجات تقويم مستمر وأنشطة إضافية فارغة، وتعرض البوابة الفصل الجديد. الطلاب والأرقام السرية والحسابات تبقى كما هي، ودرجات الفصل السابق تبقى محفوظة.</p>
-    <button class="btn sec block" data-a="adm-term-new">📅 بدء فصل دراسي جديد</button></div>
+    <button class="btn sec block" data-a="adm-term-new">${icon('calendar', 18)} بدء فصل دراسي جديد</button></div>
   <div class="sec-title">البوابة</div><div class="card">
     <p class="small" style="margin-top:0">رابط أولياء الأمور: <a href="${PORTAL_URL}" target="_blank" rel="noopener" dir="ltr">${PORTAL_URL}</a></p>
-    <div class="row wrap" style="gap:6px"><button class="btn sm sec" data-a="adm-cards" data-id="">🖨️ بطاقات الدخول</button><button class="btn sm sec" data-a="adm-repair">🛠️ إصلاح صفحات الطلاب</button></div></div>
+    <div class="row wrap" style="gap:6px"><button class="btn sm sec" data-a="adm-cards" data-id="">${icon('print', 18)} بطاقات الدخول</button><button class="btn sm sec" data-a="adm-repair">${icon('wrench', 18)} إصلاح صفحات الطلاب</button></div></div>
   <div class="sec-title">الدرجات المرصودة قبل السجل المشترك</div><div class="card">
     <p class="small muted" style="margin-top:0">تُنقل تلقائياً عند أول دخول لكل حساب. هذا الزر يعيد نقل ما في حسابك أنت يدوياً دون الكتابة فوق أي درجة موجودة. يضغطه كل معلم من حسابه عند الحاجة (من الإعدادات).</p>
-    <button class="btn sec block" data-a="migrate-now">🔄 نقل درجاتي السابقة إلى السجل المشترك</button></div>
+    <button class="btn sec block" data-a="migrate-now">${icon('refresh', 16)} نقل درجاتي السابقة إلى السجل المشترك</button></div>
   <div class="sec-title">نسخة من بيانات المدرسة</div><div class="card">
     <p class="small muted" style="margin-top:0">الصفوف والمواد والطلاب والأرقام السرية والحسابات في ملف واحد. (درجات كل معلم محفوظة في حسابه ونسخه الاحتياطية.)</p>
     <button class="btn sec block" data-a="adm-dump">${icon('download', 18)} تنزيل نسخة</button></div>`;
@@ -906,8 +931,8 @@ function staffEditor(id) {
 }
 function credsBox(name, user, pass, note = '') {
   const text = `السلام عليكم ${name}\nبيانات دخولك إلى سجل الدرجات:\nالرابط: ${location.origin + location.pathname}\nاسم المستخدم: ${user}\nكلمة المرور: ${pass}`;
-  openModal({ title: 'بيانات الدخول', body: `<p class="small">${note ? h(note) + '. ' : ''}أرسلها للمعلم، ويمكنك الرجوع إليها لاحقاً من «👁️ بيانات الدخول».</p><pre style="white-space:pre-wrap;background:var(--card2);padding:12px;border-radius:12px;direction:rtl">${h(text)}</pre>`,
-    foot: `<button class="btn sec" data-copy>نسخ</button><a class="btn" style="background:#128c7e" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(text)}">واتساب</a>`,
+  openModal({ title: 'بيانات الدخول', body: `<p class="small">${note ? h(note) + '. ' : ''}أرسلها للمعلم، ويمكنك الرجوع إليها لاحقاً من «بيانات الدخول».</p><pre style="white-space:pre-wrap;background:var(--card2);padding:12px;border-radius:12px;direction:rtl">${h(text)}</pre>`,
+    foot: `<button class="btn sec" data-copy>نسخ</button><a class="btn"  target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(text)}">واتساب</a>`,
     onMount: el => el.querySelector('[data-copy]').onclick = () => { navigator.clipboard?.writeText(text); toast('تم النسخ'); } });
 }
 function printCards(cid) {
@@ -995,13 +1020,13 @@ const ADM = {
     if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; run('', () => SC.reorderStudents(view.cls, list)); },
   'adm-st-menu': el => { const sid = el.dataset.sid; const x = SD().students[sid]; const fake = { dataset: { sid } };
     menu(x.name, [
-      { ic: '✏️', t: 'تعديل البيانات أو نقله لصف آخر', fn: () => admStudentForm(sid, view.cls) },
-      { ic: '🖨️', t: 'تقرير الطالب الشامل (كل المواد)', fn: () => studentReports([sid], `تقرير ${x.name}`) },
-      { ic: '📷', t: 'الصورة', fn: () => { view.sid = sid; A.photo(); } },
-      { ic: '🔄', t: 'رقم سري جديد', fn: () => ADM['adm-pin'](fake) },
-      { ic: '⬆️', t: 'تحريك لأعلى', fn: () => ADM['adm-st-move']({ dataset: { sid, d: '-1' } }) },
-      { ic: '⬇️', t: 'تحريك لأسفل', fn: () => ADM['adm-st-move']({ dataset: { sid, d: '1' } }) },
-      { ic: '🗑️', t: 'حذف الطالب', danger: true, fn: () => ADM['adm-st-del'](fake) }], `الرقم السري: <b dir="ltr">${h(SD().pins[sid]?.pin || '—')}</b>`); },
+      { ic: 'edit', t: 'تعديل البيانات أو نقله لصف آخر', fn: () => admStudentForm(sid, view.cls) },
+      { ic: 'print', t: 'تقرير الطالب الشامل (كل المواد)', fn: () => studentReports([sid], `تقرير ${x.name}`) },
+      { ic: 'camera', t: 'الصورة', fn: () => { view.sid = sid; A.photo(); } },
+      { ic: 'refresh', t: 'رقم سري جديد', fn: () => ADM['adm-pin'](fake) },
+      { ic: 'up', t: 'تحريك لأعلى', fn: () => ADM['adm-st-move']({ dataset: { sid, d: '-1' } }) },
+      { ic: 'down', t: 'تحريك لأسفل', fn: () => ADM['adm-st-move']({ dataset: { sid, d: '1' } }) },
+      { ic: 'trash', t: 'حذف الطالب', danger: true, fn: () => ADM['adm-st-del'](fake) }], `الرقم السري: <b dir="ltr">${h(SD().pins[sid]?.pin || '—')}</b>`); },
   'adm-st-report': el => studentReports([el.dataset.sid], `تقرير ${SD().students[el.dataset.sid]?.name || ''}`),
   'adm-st-del': async el => { const x = SD().students[el.dataset.sid];
     if (await confirmBox({ title: 'حذف طالب', msg: `حذف <b>${h(x.name)}</b> من المدرسة؟ يُحذف من سجلات كل المعلمين ومن البوابة، ويتوقف رقمه السري.`, ok: 'حذف', danger: true })) run('جارٍ الحذف', () => SC.deleteStudent(el.dataset.sid), 'تم حذف الطالب'); },
@@ -1010,8 +1035,8 @@ const ADM = {
   'adm-cards': el => printCards(el.dataset.id || null),
   'adm-reports': () => { const c = setupNow().classes.find(x => x.id === view.cls); const list = studentsOfClass(view.cls);
     menu('تقارير الطلاب الشاملة', [
-      { ic: '📑', t: `كل طلاب الصف ${c?.name || ''} في ملف واحد (${list.length})`, fn: () => studentReports(list.map(x => x.id), `تقارير الصف ${c?.name || ''}`) },
-      ...list.map(x => ({ ic: '🖨️', t: x.name, fn: () => studentReports([x.id], `تقرير ${x.name}`) }))],
+      { ic: 'copy', t: `كل طلاب الصف ${c?.name || ''} في ملف واحد (${list.length})`, fn: () => studentReports(list.map(x => x.id), `تقارير الصف ${c?.name || ''}`) },
+      ...list.map(x => ({ ic: 'print', t: x.name, fn: () => studentReports([x.id], `تقرير ${x.name}`) }))],
       'كل تقرير يشمل جميع المواد: التقويم المستمر ومجموعه، والأنشطة الإضافية، والملاحظات'); },
   'adm-sub-edit': el => subjectEditor(el.dataset.id || null),
   'adm-sub-move': el => run('', () => SC.moveSubject(el.dataset.id, +el.dataset.d)),
@@ -1048,7 +1073,7 @@ const CID = () => (view.name === 'home' || view.name === 'class' ? (view.id || c
 function menu(title, items, sub = '') {
   openModal({
     title, body: `${sub ? `<div class="muted small" style="margin:-2px 0 6px">${sub}</div>` : ''}<div class="list">${items.map((it, i) => `<button class="item click" style="width:100%;text-align:right${it.danger ? ';color:var(--a)' : ''}" data-i="${i}">
-      <span style="font-size:1.2rem;width:28px;text-align:center">${it.ic || ''}</span><span class="grow">${h(it.t)}</span></button>`).join('')}</div>`,
+      <span class="m-ic">${it.ic ? icon(it.ic, 20) : ''}</span><span class="grow">${h(it.t)}</span></button>`).join('')}</div>`,
     onMount: el => el.querySelectorAll('[data-i]').forEach(b => b.onclick = () => closeModalThen(items[+b.dataset.i].fn))
   });
 }
@@ -1100,10 +1125,10 @@ function attDayMenu(cid, d) {
   const absent = c.students.filter(s => recs[s.id] === 'A' || recs[s.id] === 'L');
   const unrec = c.students.filter(s => !recs[s.id]);
   const items = [
-    { ic: '✅', t: 'تغيير الكل إلى حاضر', fn: () => store.patch('attendance', attKey(cid, d), { days: { [d.slice(8)]: Object.fromEntries(c.students.map(s => [s.id, 'P'])) } }) }];
-  if (unrec.length) items.push({ ic: '➕', t: `تسجيل غير المرصودين حاضرين (${unrec.length})`, fn: () => store.patch('attendance', attKey(cid, d), { days: { [d.slice(8)]: Object.fromEntries(unrec.map(s => [s.id, 'P'])) } }) });
-  if (absent.length) items.push({ ic: '💬', t: `رسائل واتساب للغائبين والمتأخرين (${absent.length})`, fn: () => waList(c, d, absent, recs) });
-  items.push({ ic: '🗑️', t: 'حذف هذا اليوم', danger: true, fn: async () => {
+    { ic: 'ok', t: 'تغيير الكل إلى حاضر', fn: () => store.patch('attendance', attKey(cid, d), { days: { [d.slice(8)]: Object.fromEntries(c.students.map(s => [s.id, 'P'])) } }) }];
+  if (unrec.length) items.push({ ic: 'plus', t: `تسجيل غير المرصودين حاضرين (${unrec.length})`, fn: () => store.patch('attendance', attKey(cid, d), { days: { [d.slice(8)]: Object.fromEntries(unrec.map(s => [s.id, 'P'])) } }) });
+  if (absent.length) items.push({ ic: 'wa', t: `رسائل واتساب للغائبين والمتأخرين (${absent.length})`, fn: () => waList(c, d, absent, recs) });
+  items.push({ ic: 'trash', t: 'حذف هذا اليوم', danger: true, fn: async () => {
     if (await confirmBox({ title: 'حذف اليوم', msg: `حذف رصد ${dayName(d)} ${fmtD(d)}؟`, ok: 'حذف', danger: true })) store.patch('attendance', attKey(cid, d), { days: { [d.slice(8)]: DEL } });
   } });
   const cnt = k => c.students.filter(s => recs[s.id] === k).length;
@@ -1178,11 +1203,11 @@ async function copyClass(id) {
 function classMenu(id) {
   const c = getClass(id);
   menu(c.name, [
-    { ic: '✏️', t: 'تعديل الاسم', fn: () => renameClass(id) },
-    { ic: '⬆️', t: 'تحريك لأعلى', fn: () => moveClass(id, -1) },
-    { ic: '⬇️', t: 'تحريك لأسفل', fn: () => moveClass(id, 1) },
-    { ic: '📑', t: 'نسخ إلى فصل دراسي آخر', fn: () => copyClass(id) },
-    { ic: '🗑️', t: 'حذف الصف', danger: true, fn: () => deleteClass(id) }
+    { ic: 'edit', t: 'تعديل الاسم', fn: () => renameClass(id) },
+    { ic: 'up', t: 'تحريك لأعلى', fn: () => moveClass(id, -1) },
+    { ic: 'down', t: 'تحريك لأسفل', fn: () => moveClass(id, 1) },
+    { ic: 'copy', t: 'نسخ إلى فصل دراسي آخر', fn: () => copyClass(id) },
+    { ic: 'trash', t: 'حذف الصف', danger: true, fn: () => deleteClass(id) }
   ]);
 }
 
@@ -1379,11 +1404,11 @@ function openPhones(cid) {
         prev.innerHTML = `<div style="overflow:auto"><table class="preview"><thead><tr>${lay.map.map((m, j) => `<th><select data-j="${j}">${OPTS.map(([v, l]) => `<option value="${v}" ${m === v ? 'selected' : ''}>${l}</option>`).join('')}</select>${lay.head >= 0 ? `<div class="tiny muted ellipsis">${h(rows[lay.head][j] ?? '')}</div>` : ''}</th>`).join('')}</tr></thead>
           <tbody>${show.map(r => `<tr>${lay.map.map((m, j) => `<td class="${m === 'skip' ? 'muted' : ''}">${h(r[j] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
           ${has('name') && has('phone') ? '' : '<p class="small" style="color:var(--a)">حدّد من القوائم أعلاه عمود اسم الطالب وعمود الهاتف.</p>'}
-          <div class="card" style="margin:10px 0;padding:10px 12px"><div>✅ أرقام جديدة: <b>${of('new').length}</b></div><div>🔄 أرقام ستتغير: <b>${ch.length}</b></div><div>➖ مطابقة للمسجل: <b>${of('same').length}</b></div>
-            ${res.unmatched.length ? `<div style="color:var(--a)">❓ تحتاج مراجعتك: <b>${res.unmatched.length}</b></div>` : ''}${res.noPhone ? `<div class="muted small">صفوف بلا رقم في الملف: ${res.noPhone} (يبقى المسجل كما هو)</div>` : ''}${res.otherClass ? `<div class="muted small">طلاب من صفوف أخرى في الملف: ${res.otherClass}</div>` : ''}</div>
+          <div class="card" style="margin:10px 0;padding:10px 12px"><div>أرقام جديدة: <b>${of('new').length}</b></div><div>أرقام ستتغير: <b>${ch.length}</b></div><div>مطابقة للمسجل: <b>${of('same').length}</b></div>
+            ${res.unmatched.length ? `<div style="color:var(--a)">تحتاج مراجعتك: <b>${res.unmatched.length}</b></div>` : ''}${res.noPhone ? `<div class="muted small">صفوف بلا رقم في الملف: ${res.noPhone} (يبقى المسجل كما هو)</div>` : ''}${res.otherClass ? `<div class="muted small">طلاب من صفوف أخرى في الملف: ${res.otherClass}</div>` : ''}</div>
           ${ch.length ? `<label class="check"><input type="checkbox" id="ph-rep" ${replace ? 'checked' : ''}> استبدال الأرقام المسجلة بأرقام الملف</label>` : ''}
           ${more('الأرقام التي ستتغير', ch, x => line(x.s.name, `${h(x.old)} → <b>${h(x.phone)}</b>`))}
-          ${more('⚠️ لا تبدو أرقام جوال (قد لا يعمل عليها واتساب)', land, x => line(x.s.name, h(x.phone)))}
+          ${more('لا تبدو أرقام جوال (قد لا يعمل عليها واتساب)', land, x => line(x.s.name, h(x.phone)))}
           ${more('أرقام غير صحيحة في الملف (لن تُحفظ)', res.badPhone, x => line(x.name, h(x.raw)))}
           ${res.unmatched.length ? `<div class="sec-title">تحتاج مراجعتك</div><p class="small muted" style="margin:-4px 4px 8px">لم يتطابق الاسم تماماً، أو تكرر. لن يُحفظ الرقم إلا إذا اخترت الطالب بنفسك.</p>
             ${res.unmatched.map((u, i) => `<div style="padding:8px 0;border-top:1px solid var(--ln)"><div class="row small"><b class="grow">${h(u.name)}</b><span dir="ltr">${h((u.phones || [u.phone]).join(' / '))}</span></div>
@@ -1403,13 +1428,13 @@ function openPhones(cid) {
 function addNote(cid, sid, type, text, pts = 1) {
   const id = rid(); pts = Math.abs(Number(pts) || 0);
   store.put('notes', id, { classId: cid, sid, type, text, pts, date: today(), ts: Date.now() });
-  toast(`${type === 'pos' ? '👍' : '✋'} ${text} (${type === 'pos' ? '+' : '−'}${fmtN(pts)})`, { action: 'تراجع', onAction: () => store.remove('notes', id) });
+  toast(`${text} (${type === 'pos' ? '+' : '−'}${fmtN(pts)})`, { action: 'تراجع', onAction: () => store.remove('notes', id) });
   return id;
 }
 function quickNote(cid, sid, type) {
   const c = getClass(cid); const s = studentOf(c, sid); const T = { pos: tplItems('pos'), imp: tplItems('imp') };
   const other = type === 'pos' ? 'imp' : 'pos';
-  const chips = (tp) => T[tp].map((t, i) => `<button class="chip ${tp}" data-tp="${tp}" data-i="${i}">${tp === 'pos' ? '👍' : '✋'} ${h(t.t)} <b>${tp === 'pos' ? '+' : '−'}${fmtN(t.p)}</b></button>`).join('');
+  const chips = (tp) => T[tp].map((t, i) => `<button class="chip ${tp}" data-tp="${tp}" data-i="${i}">${h(t.t)} <b>${tp === 'pos' ? '+' : '−'}${fmtN(t.p)}</b></button>`).join('');
   openModal({
     title: s.name,
     body: `<div class="row" style="background:var(--card2);border-radius:12px;padding:8px 10px;margin-bottom:12px"><div class="grow small"><b>عدد النقاط</b><div class="muted tiny">اتركه فارغاً لاستخدام نقاط الملاحظة</div></div>
@@ -1434,7 +1459,7 @@ function attReport(cid) {
     body: `<p class="small muted" style="margin-top:0">عدد الأيام المرصودة: <b>${st.days.length}</b></p>
       <div style="overflow:auto"><table class="preview"><thead><tr><th>الطالب</th><th>ح</th><th>غ</th><th>م</th><th>ع</th></tr></thead>
       <tbody>${c.students.map(s => { const a = st.get(s.id); return `<tr><td>${h(s.name)}</td><td>${a.P}</td><td style="color:var(--a);font-weight:700">${a.A || ''}</td><td style="color:var(--l)">${a.L || ''}</td><td>${a.E || ''}</td></tr>`; }).join('')}</tbody></table></div>`,
-    foot: `<button class="btn sec" data-x="xlsx">📊 Excel</button><button class="btn" data-x="pdf">📄 PDF</button>`,
+    foot: `<button class="btn sec" data-x="xlsx">${icon('sheet', 18)} Excel</button><button class="btn" data-x="pdf">${icon('file', 18)} PDF</button>`,
     onMount: el => el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => {
       if (!st.days.length) { toast('لا توجد أيام مرصودة بعد', { err: true }); return; }
       closeModalThen(async () => { const f = await withBusy('جارٍ إنشاء الملف', () => b.dataset.x === 'pdf' ? attPdf(c) : attXlsx(c)); if (f) fileReady(f); });
@@ -1602,7 +1627,7 @@ async function gradesTemplate(cid) {
     ['2. الحالات: غ = غائب، م = متأخر، مع = لا يستحق (تُحسب صفراً).'],
     ['3. الخانة الفارغة لا تغيّر شيئاً (إلا إذا اخترت مسح الفارغ عند الاستيراد).'],
     [SCH() && gradeKind() === 'ca' ? '4. أنشطة التقويم المستمر ثابتة: لا تضف أعمدة جديدة.' : '4. لإضافة نشاط جديد اكتب اسمه في رأس عمود فارغ هكذا: اسم النشاط (من 10)'],
-    ['5. ثم من السجل: جدول الدرجات ← 📊 Excel ← استيراد الدرجات.']];
+    ['5. ثم من السجل: جدول الدرجات ← Excel ← استيراد الدرجات.']];
   // ورقة مخفية بأرقام الطلاب والأنشطة لمطابقة دقيقة عند الاستيراد
   const ids = [['sijil-grades', cid, ...acts.map(a => a.id)], ...c.students.map(s => [s.id, s.name])];
   const f = await withBusy('جارٍ إنشاء الملف', () => makeXlsx([
@@ -1677,10 +1702,10 @@ async function gradesImport(cid) {
   const list = (t, arr) => arr.length ? `<details style="margin-top:6px"><summary class="small" style="color:var(--a)">${t} (${arr.length})</summary><div class="tiny muted">${arr.slice(0, 40).map(h).join('<br>')}${arr.length > 40 ? '<br>…' : ''}</div></details>` : '';
   openModal({
     title: 'استيراد الدرجات',
-    body: `<div class="small"><div>📄 ${h(f.name)}</div>
-      <div>👨‍🎓 الطلاب المطابقون: <b>${matched.length}</b> من ${c.students.length}</div>
-      <div>📝 الأنشطة: ${cols.map(x => `<span class="tag">${h(x.a.name)}</span>`).join(' ') || '—'}</div>
-      ${newCols.length ? `<div style="margin-top:4px">➕ أنشطة جديدة ستُنشأ: ${newCols.map(x => `<span class="tag">${h(x.name)} (${fmtN(x.max)})</span>`).join(' ')}</div>` : ''}</div>
+    body: `<div class="small"><div class="muted">${h(f.name)}</div>
+      <div>الطلاب المطابقون: <b>${matched.length}</b> من ${c.students.length}</div>
+      <div>الأنشطة: ${cols.map(x => `<span class="tag">${h(x.a.name)}</span>`).join(' ') || '—'}</div>
+      ${newCols.length ? `<div style="margin-top:4px">أنشطة جديدة ستُنشأ: ${newCols.map(x => `<span class="tag">${h(x.name)} (${fmtN(x.max)})</span>`).join(' ')}</div>` : ''}</div>
       ${list('طلاب في الملف غير موجودين في الصف (سيُتجاهلون)', unknown)}
       ${list('أعمدة غير مطابقة (ستُتجاهل)', skipped)}
       <label class="check" style="margin-top:10px"><input type="checkbox" id="xi-clear"> مسح الدرجات المرصودة التي تركتها فارغة في الملف</label>
@@ -1720,7 +1745,7 @@ function exportGrades(cid) {
       <label class="check"><input type="checkbox" id="ex-pct" checked> إضافة النسبة المئوية</label>
       <label class="check"><input type="checkbox" id="ex-avg"> إضافة صف متوسط كل نشاط</label>
       <label class="check"><input type="checkbox" id="ex-sign"> خانات التوقيع (PDF)</label>`,
-    foot: `<button class="btn sec" data-x="xlsx">📊 Excel</button><button class="btn" data-x="pdf">📄 PDF</button>`,
+    foot: `<button class="btn sec" data-x="xlsx">${icon('sheet', 18)} Excel</button><button class="btn" data-x="pdf">${icon('file', 18)} PDF</button>`,
     onMount: el => {
       el.querySelectorAll('[data-all]').forEach(b => b.onclick = () => el.querySelectorAll('#ex-acts input').forEach(i => i.checked = b.dataset.all === '1'));
       el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => {
@@ -1814,9 +1839,9 @@ function openPicker(cid) {
   function draw(el) {
     const c = getClass(cid); if (!c) return; const counts = c.picker || {}; const s = shown ? studentOf(c, shown) : null;
     const list = [...c.students].sort((a, b) => (counts[b.id] || 0) - (counts[a.id] || 0));
-    el.querySelector('#pk').innerHTML = `<div class="picker-stage">${s ? avatar(s, 'lg') : '<div style="font-size:3.4rem">🎲</div>'}
+    el.querySelector('#pk').innerHTML = `<div class="picker-stage">${s ? avatar(s, 'lg') : `<div class="pk-ic">${icon('dice', 44)}</div>`}
       <div class="picker-name ${s ? 'win' : ''}" id="pk-name">${s ? h(s.name) : 'جاهز للاختيار'}</div>${s ? `<div class="muted small">اختير ${counts[s.id] || 0} مرة</div>` : `<div class="muted small">${eligible(c).length} طالب مشارك</div>`}</div>
-      <button class="btn block" id="pk-go" style="min-height:54px;font-size:1.15rem">🎲 اختر طالباً</button>
+      <button class="btn block" id="pk-go" style="min-height:54px;font-size:1.15rem">${icon('dice', 22)} اختر طالباً</button>
       <label class="check"><input type="checkbox" id="pk-ex" ${excl ? 'checked' : ''}> استبعاد الغائبين اليوم</label>
       <div class="row" style="justify-content:space-between"><b class="small">العدّاد (يُختار الأقل حظاً أولاً)</b><span>
         <button class="btn sm ghost" id="pk-undo" ${c.pickLast ? '' : 'disabled'}>تراجع</button><button class="btn sm ghost" id="pk-reset" style="color:var(--a)">تصفير العداد</button></span></div>
@@ -1946,7 +1971,7 @@ function showLock() {
   lockEl = document.createElement('div'); lockEl.className = 'lock';
   lockEl.innerHTML = `<img class="logo" src="icons/icon-192.png" alt="" style="width:64px;height:64px;margin:0"><div style="font-weight:700;font-size:1.15rem">أدخل رمز القفل</div>
     <div class="pin-dots">${'<i></i>'.repeat(6)}</div>
-    <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-k="${n}">${n}</button>`).join('')}<button data-k="forgot" style="font-size:.85rem">نسيت؟</button><button data-k="0">0</button><button data-k="del">⌫</button></div>`;
+    <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-k="${n}">${n}</button>`).join('')}<button data-k="forgot" style="font-size:.85rem">نسيت؟</button><button data-k="0">0</button><button data-k="del" aria-label="حذف رقم">${icon('erase', 26)}</button></div>`;
   document.body.appendChild(lockEl);
   const dots = lockEl.querySelector('.pin-dots');
   const paint = () => dots.querySelectorAll('i').forEach((d, i) => d.classList.toggle('on', i < pin.length));
@@ -1998,7 +2023,7 @@ async function backupImport() {
 
 // ---------- النسخ الاحتياطية السحابية ----------
 const bk = { list: null, loading: false, err: '' };
-const BK_KIND = { manual: ['📌', 'يدوية'], auto: ['🔄', 'تلقائية'], safety: ['🛟', 'احتياطية'] };
+const BK_KIND = { manual: ['pin', 'يدوية'], auto: ['refresh', 'تلقائية'], safety: ['buoy', 'احتياطية'] };
 const AUTO_KEEP = 7, SAFETY_KEEP = 5;
 function fmtDT(ms) {
   const d = new Date(ms); let hh = d.getHours(); const ap = hh < 12 ? 'ص' : 'م'; hh = hh % 12 || 12;
@@ -2014,7 +2039,7 @@ function backupSection() {
   const auto = S().autoBackup !== false;
   const rows = (bk.list || []).map(b => {
     const [ic, kl] = BK_KIND[b.kind] || BK_KIND.manual; const c = b.counts || {};
-    return `<div class="item" style="align-items:flex-start"><span style="font-size:1.2rem">${ic}</span>
+    return `<div class="item" style="align-items:flex-start"><span class="g-ic">${icon(ic, 18)}</span>
       <div class="grow"><b class="small">${fmtDT(b.at)}</b>
         <div class="tiny muted">نسخة ${kl}${b.note ? ' · ' + h(b.note) : ''} · ${c.classes ?? 0} صف · ${c.students ?? 0} طالب · ${c.activities ?? 0} نشاط</div></div>
       <button class="btn sm sec" data-a="cbk-restore" data-id="${b.id}">استرجاع</button>
@@ -2022,7 +2047,7 @@ function backupSection() {
   }).join('');
   return `<div class="card">
     <p class="small muted" style="margin-top:0">نسخة كاملة من كل البيانات (الصفوف، الطلاب، الحضور، الدرجات، الملاحظات، الصور والإعدادات) تُحفظ ${store.mode === 'demo' ? 'على هذا الجهاز (الوضع التجريبي)' : 'في حسابك على السحابة، وتستطيع استرجاعها من أي جهاز'}. حذف جميع البيانات لا يحذف هذه النسخ.</p>
-    <button class="btn block" data-a="cbk-save">☁️ حفظ نسخة الآن</button>
+    <button class="btn block" data-a="cbk-save">${icon('cloud', 18)} حفظ نسخة الآن</button>
     ${store.mode === 'cloud' ? `<label class="check"><input type="checkbox" data-ch="auto-bk" ${auto ? 'checked' : ''}> نسخة تلقائية يومياً عند فتح التطبيق (يُحتفظ بآخر ${AUTO_KEEP})</label>` : ''}
     <div class="row" style="justify-content:space-between;margin:10px 0 6px"><b class="small">النسخ المحفوظة ${bk.list ? `(${bk.list.length})` : ''}</b><button class="btn sm ghost" data-a="cbk-reload">تحديث</button></div>
     ${bk.loading || bk.list === null ? '<div class="muted small center" style="padding:10px">جارٍ التحميل…</div>'
@@ -2111,7 +2136,7 @@ function install() {
   if (installEvt) { installEvt.prompt(); installEvt = null; return; }
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   openModal({ title: 'تثبيت التطبيق', body: ios
-    ? '<p>في Safari: اضغط زر <b>المشاركة</b> ⬆️ ثم اختر <b>إضافة إلى الشاشة الرئيسية</b>.</p>'
+    ? '<p>في Safari: اضغط زر <b>المشاركة</b> ثم اختر <b>إضافة إلى الشاشة الرئيسية</b>.</p>'
     : '<p>في Chrome: افتح القائمة ⋮ ثم اختر <b>تثبيت التطبيق</b> أو <b>إضافة إلى الشاشة الرئيسية</b>.</p><p class="muted small">إذا كان التطبيق مثبتاً بالفعل فلن يظهر الخيار.</p>' });
 }
 
@@ -2134,6 +2159,9 @@ async function maybeNotify() {
 const A = {
   back: () => hback(),
   go: el => nav({ name: el.dataset.v, sec: el.dataset.sec }),
+  // القائمة الجانبية: من أي شاشة إلى تبويب أو صف
+  'nav-tab': el => { const t = el.dataset.t; if (view.name === 'home') A.tab(el); else nav({ name: 'home', id: view.cid, tab: t, gk: view.gk }); },
+  'nav-class': el => { const id = el.dataset.id; if (view.name === 'home') setView({ id, edit: false }); else nav({ name: 'home', id, tab: view.name === 'act' ? 'grades' : view.name === 'student' ? 'students' : undefined }); },
   demo: () => { phase = 'app'; store.startDemo(); },
   'auth-tab': () => { authTab = authTab === 'reg' ? 'login' : 'reg'; render(); },
   'term-pick': openTermPicker,
@@ -2141,14 +2169,14 @@ const A = {
   'class-open': el => setView({ name: 'home', id: el.dataset.id }),
   'class-pick': openClassPicker,
   'class-tools': () => { const id = CID(); const c = getClass(id); if (!c) return; menu(c.name, [
-    { ic: '📄', t: 'تصدير الدرجات (PDF / Excel)', fn: () => exportGrades(id) },
-    { ic: '📋', t: 'سجل الحضور وتصديره', fn: () => attReport(id) },
-    { ic: '⚠️', t: 'طلاب يحتاجون متابعة', fn: () => nav({ name: 'risk' }) },
-    ...(SCH() ? (ADMIN() ? [{ ic: '🏫', t: 'إدارة طلاب الصف وصورهم', fn: () => A['adm-cls-open']() }] : []) : [
-    { ic: '📥', t: 'استيراد طلاب', fn: () => openImport(id) },
-    { ic: '📑', t: 'نسخ الصف إلى فصل دراسي آخر', fn: () => copyClass(id) },
-    { ic: '✏️', t: 'تعديل اسم الصف', fn: () => renameClass(id) },
-    { ic: '🗑️', t: 'حذف الصف', danger: true, fn: () => deleteClass(id) }])]); },
+    { ic: 'download', t: 'تصدير الدرجات (PDF / Excel)', fn: () => exportGrades(id) },
+    { ic: 'list', t: 'سجل الحضور وتصديره', fn: () => attReport(id) },
+    { ic: 'alert', t: 'طلاب يحتاجون متابعة', fn: () => nav({ name: 'risk' }) },
+    ...(SCH() ? (ADMIN() ? [{ ic: 'school', t: 'إدارة طلاب الصف وصورهم', fn: () => A['adm-cls-open']() }] : []) : [
+    { ic: 'imp', t: 'استيراد طلاب', fn: () => openImport(id) },
+    { ic: 'copy', t: 'نسخ الصف إلى فصل دراسي آخر', fn: () => copyClass(id) },
+    { ic: 'edit', t: 'تعديل اسم الصف', fn: () => renameClass(id) },
+    { ic: 'trash', t: 'حذف الصف', danger: true, fn: () => deleteClass(id) }])]); },
   cam: el => takePhoto(el.dataset.sid),
   'att-cell': el => {
     const c = getClass(CID()); const d = el.dataset.d, sid = el.dataset.sid; const cur = attOn(c.id, d)?.[sid];
@@ -2206,19 +2234,19 @@ const A = {
   'grades-export': () => exportGrades(CID()),
   'grades-import': () => gradesImport(CID()),
   'grades-xl': () => menu('Excel', [
-    { ic: '📤', t: 'تنزيل نموذج الدرجات (لتعبئته في Excel)', fn: () => gradesTemplate(CID()) },
-    { ic: '📥', t: 'استيراد الدرجات من ملف Excel', fn: () => gradesImport(CID()) }],
+    { ic: 'sheet', t: 'تنزيل نموذج الدرجات (لتعبئته في Excel)', fn: () => gradesTemplate(CID()) },
+    { ic: 'imp', t: 'استيراد الدرجات من ملف Excel', fn: () => gradesImport(CID()) }],
     SCH() ? `تبويب ${gradeKind() === 'ca' ? 'التقويم المستمر' : 'الأنشطة الإضافية'}` : ''),
   'g-st': el => {
     const a = getAct(view.aid); const sid = el.dataset.sid, k = el.dataset.s; const cur = a.grades[sid] || {};
     setGrade(a.id, sid, cur.s === k ? null : { v: null, s: k });
   },
   'act-menu': () => { const aid = view.aid; menu(getAct(aid)?.name || '', [
-    { ic: '✏️', t: 'تعديل الاسم والدرجة العظمى والتاريخ', fn: () => activityForm(view.cid, aid) },
-    { ic: '📑', t: 'نسخ هذا النشاط إلى صفوف أخرى', fn: () => copyActDialog(aid) },
-    { ic: '➡️', t: 'نقل قبل (يميناً في الجدول)', fn: () => moveAct(aid, -1) },
-    { ic: '⬅️', t: 'نقل بعد (يساراً في الجدول)', fn: () => moveAct(aid, 1) },
-    { ic: '🗑️', t: 'حذف النشاط', danger: true, fn: () => deleteAct(aid) }]); },
+    { ic: 'edit', t: 'تعديل الاسم والدرجة العظمى والتاريخ', fn: () => activityForm(view.cid, aid) },
+    { ic: 'copy', t: 'نسخ هذا النشاط إلى صفوف أخرى', fn: () => copyActDialog(aid) },
+    { ic: 'aright', t: 'نقل قبل (يميناً في الجدول)', fn: () => moveAct(aid, -1) },
+    { ic: 'aleft', t: 'نقل بعد (يساراً في الجدول)', fn: () => moveAct(aid, 1) },
+    { ic: 'trash', t: 'حذف النشاط', danger: true, fn: () => deleteAct(aid) }]); },
   'act-fill': fillEmpty,
   // الأدوات
   picker: () => openPicker(CID()),
@@ -2228,15 +2256,15 @@ const A = {
   'class-risk': () => nav({ name: 'risk' }),
   // ملف الطالب
   photo: () => {
-    const sid = view.sid; const items = [{ ic: '📷', t: 'التقاط صورة بالكاميرا', fn: () => takePhoto(sid) }, { ic: '🖼️', t: 'اختيار من المعرض', fn: () => takePhoto(sid, true) }];
-    if (photoOf(sid)) items.push({ ic: '🗑️', t: 'حذف الصورة', danger: true, fn: () => SCH() ? SC.setPhoto(sid, '') : store.remove('photos', sid) });
+    const sid = view.sid; const items = [{ ic: 'camera', t: 'التقاط صورة بالكاميرا', fn: () => takePhoto(sid) }, { ic: 'image', t: 'اختيار من المعرض', fn: () => takePhoto(sid, true) }];
+    if (photoOf(sid)) items.push({ ic: 'trash', t: 'حذف الصورة', danger: true, fn: () => SCH() ? SC.setPhoto(sid, '') : store.remove('photos', sid) });
     menu('صورة الطالب', items);
   },
   'wa-free': () => { const s = studentOf(getClass(view.cid), view.sid); waOpen(s.phone, `السلام عليكم ورحمة الله، ولي أمر الطالب ${s.name} المحترم، `); },
   'note-add': el => { const t = tplItems(el.dataset.type)[+el.dataset.i]; const ovEl = $('#pf-ov'); const ov = num(ovEl?.value);
     if (t) { addNote(view.cid, view.sid, el.dataset.type, t.t, ov ?? t.p); if (ovEl) ovEl.value = ''; } },
   'note-custom': async () => {
-    const r = await formBox({ title: 'ملاحظة مخصصة', fields: [{ k: 'type', label: 'النوع', type: 'select', value: 'pos', options: [{ v: 'pos', l: '👍 إيجابية' }, { v: 'imp', l: '✋ تحتاج تحسين' }], autofocus: false }, { k: 'text', label: 'الملاحظة', type: 'textarea', required: true }, { k: 'p', label: 'النقاط', value: '1', inputmode: 'decimal' }] });
+    const r = await formBox({ title: 'ملاحظة مخصصة', fields: [{ k: 'type', label: 'النوع', type: 'select', value: 'pos', options: [{ v: 'pos', l: 'إيجابية' }, { v: 'imp', l: 'تحتاج تحسين' }], autofocus: false }, { k: 'text', label: 'الملاحظة', type: 'textarea', required: true }, { k: 'p', label: 'النقاط', value: '1', inputmode: 'decimal' }] });
     if (r) addNote(view.cid, view.sid, r.type, r.text, num(r.p) ?? 1);
   },
   'note-del': el => { const id = el.dataset.nid; const n = store.state.notes[id]; if (!n) return; store.remove('notes', id);
