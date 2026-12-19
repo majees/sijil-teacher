@@ -1,5 +1,5 @@
 // Service Worker: يعمل التطبيق بدون إنترنت
-const CACHE = 'sijil-v20';
+const CACHE = 'sijil-v21';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/store.js', 'js/util.js', 'js/exports.js', 'js/config.js', 'js/school.js', 'js/phones.js',
@@ -10,13 +10,21 @@ const SHELL = [
 const LAZY = ['vendor/xlsx.full.min.js', 'vendor/html2pdf.bundle.min.js'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => {
+  // cache: 'reload' يتجاوز ذاكرة المتصفح المؤقتة (GitHub Pages يحفظ الملفات 10 دقائق) حتى لا تختلط ملفات إصدارين
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => {
     caches.open(CACHE).then(c => c.addAll(LAZY)).catch(() => {});
     return self.skipWaiting();
   }));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil((async () => {
+    const ks = await caches.keys();
+    // الإصدارات حتى 3.0 لا تعرف كيف تحدّث نفسها: نعيد فتح صفحتها مرة واحدة
+    const legacy = ks.some(k => /^sijil-v(\d+)$/.test(k) && Number(k.slice(7)) <= 20);
+    await Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)));
+    await self.clients.claim();
+    if (legacy) for (const c of await self.clients.matchAll({ type: 'window' })) c.navigate(c.url).catch(() => {});
+  })());
 });
 self.addEventListener('fetch', e => {
   const req = e.request;
@@ -30,7 +38,8 @@ self.addEventListener('fetch', e => {
     return;
   }
   // ملفات التطبيق: الشبكة أولاً (لتصل التحديثات) ثم الذاكرة عند انقطاع الاتصال
-  e.respondWith(fetch(req).then(res => {
+  // no-cache: يسأل الخادم دائماً إن تغيّر الملف (والرد خفيف إن لم يتغير)
+  e.respondWith(fetch(req.mode === 'navigate' ? req.url : req, { cache: 'no-cache' }).then(res => {
     if (res.ok) { const cp = res.clone(); caches.open(CACHE).then(c => c.put(req, cp)); }
     return res;
   }).catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || (req.mode === 'navigate' ? caches.match('index.html') : undefined))));

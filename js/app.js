@@ -15,7 +15,7 @@ import { detectLayout, matchPhones, looksMobile } from './phones.js';
 const SCH = () => store.schoolMode();
 const ADMIN = () => store.isAdmin();
 const PORTAL_URL = 'https://majees.github.io/grades/';
-const APP_VERSION = '3.0 (التصميم الجديد)';
+const APP_VERSION = '3.1 (التصميم الجديد)';
 
 // ============ ثوابت ============
 const ATT = {
@@ -2382,8 +2382,21 @@ store.onChange = () => {
   if (!notifiedOnce && store.ready && S().years) { notifiedOnce = true; setTimeout(maybeNotify, 1500); }
   if (!autoBkChecked) setTimeout(maybeAutoBackup, 3000);
 };
+// التحديثات: نتحقق عند الفتح وعند العودة إلى التطبيق، ونعرض زر «تحديث» دون مقاطعة المعلم
+function watchUpdates() {
+  if (!('serviceWorker' in navigator) || !location.protocol.startsWith('http')) return;
+  const had = !!navigator.serviceWorker.controller; let last = Date.now();
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && Date.now() - last > 60000) { last = Date.now(); reg.update().catch(() => { }); }
+    });
+  }).catch(() => { });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (had) toast('يتوفر إصدار جديد من التطبيق', { action: 'تحديث', onAction: () => location.reload(), ms: 60000 });
+  });
+}
 async function boot() {
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
+  watchUpdates();
   hreplace({ root: true }); hpush({ v: view });
   render();
   if (store.hasCloud()) {
