@@ -2,12 +2,13 @@
 import { store, DEL } from './store.js';
 import {
   $, $$, h, rid, pad, ymd, today, parseYmd, fmtD, dayName, MONTHS, normDigits, num, fmtN, addDays,
-  avatarHue, initials, icon, toast, modals, openModal, closeModal, popModal, closeModalThen,
+  icon, toast, modals, openModal, closeModal, popModal, closeModalThen,
   confirmBox, formBox, loadLib, sha256, resizeImage, hpush, hreplace, hback, LS, SS
 } from './util.js';
 import { pdfHeader, makePdf, makeXlsx, fileReady, withBusy } from './exports.js';
 import * as SC from './school.js';
 import { pairId } from './store.js';
+import { kid, star, stars, medal, ring, pic, picFor, DEFS } from './art.js';
 import { detectLayout, matchPhones, looksMobile } from './phones.js';
 
 // ============ وضع المدرسة ============
@@ -15,7 +16,7 @@ import { detectLayout, matchPhones, looksMobile } from './phones.js';
 const SCH = () => store.schoolMode();
 const ADMIN = () => store.isAdmin();
 const PORTAL_URL = 'https://majees.github.io/grades/';
-const APP_VERSION = '3.1 (التصميم الجديد)';
+const APP_VERSION = '4.0 (التصميم الملوّن)';
 
 // ============ ثوابت ============
 const ATT = {
@@ -271,9 +272,10 @@ function ensureSettings() {
 const top = ({ title, sub = '', back = false, right = '' }) =>
   `<header class="top">${back ? `<button class="icon-btn" data-a="back" aria-label="رجوع">${icon('back')}</button>` : ''}
   <h1>${h(title)}${sub ? `<span class="sub">${h(sub)}</span>` : ''}</h1>${right}</header>`;
-function avatar(s, cls = '') {
+// الصورة الحقيقية إن وُجدت، وإلا وجه مرسوم ثابت لكل طالب (grad: قبعة التخرج)
+function avatar(s, cls = '', grad = false) {
   const p = photoOf(s.id);
-  return `<div class="av ${cls}" style="--h:${avatarHue(s.name)}">${p ? `<img src="${p}" alt="">` : h(initials(s.name))}</div>`;
+  return `<div class="av ${cls}">${p ? `<img src="${p}" alt="">` : kid(s.name, { grad })}</div>`;
 }
 function cloudErrorText() {
   const e = store.lastError; if (!e) return '';
@@ -292,7 +294,7 @@ function syncBadge() {
 const empty = (ic, text, btn = '') => `<div class="empty"><div class="big">${icon(ic, 30)}</div><p>${text}</p>${btn}</div>`;
 
 // ---------- القائمة الجانبية (شاشات الحاسوب فقط؛ في الجوال يحل محلها الشريط السفلي) ----------
-const TABS = [['att', 'الحضور', 'check'], ['grades', 'الدرجات', 'clipboard'], ['students', 'الطلاب', 'users']];
+const TABS = [['att', 'الحضور', 'cal'], ['grades', 'الدرجات', 'trophy'], ['students', 'الطلاب', 'kids']];
 // اسم الصف في وضع المدرسة «7/1 · اللغة الإنجليزية»: يُعرض الصف في مربع والمادة بجانبه
 function classParts(c) {
   const i = c.name.indexOf(' · ');
@@ -301,15 +303,15 @@ function classParts(c) {
 function sideNav() {
   const home = view.name === 'home'; const cls = classesNow(); const cid = home ? currentClassId() : view.cid;
   const bd = upcomingBdays().length; const risk = cls.reduce((n, x) => n + riskOfClass(x).length, 0);
-  const n = (a, d, ic, label, on, cnt = 0) => `<button class="sn-i ${on ? 'on' : ''}" data-a="${a}" ${d} ${on ? 'aria-current="page"' : ''}>${icon(ic, 20)}<span class="grow">${label}</span>${cnt ? `<span class="cnt">${cnt}</span>` : ''}</button>`;
+  const n = (a, d, ic, label, on, cnt = 0) => `<button class="sn-i ${on ? 'on' : ''}" data-a="${a}" ${d} ${on ? 'aria-current="page"' : ''}>${ic.startsWith('*') ? pic(ic.slice(1), 24) : icon(ic, 20)}<span class="grow">${label}</span>${cnt ? `<span class="cnt">${cnt}</span>` : ''}</button>`;
   const tab = home ? (view.tab || 'att') : view.name === 'act' ? 'grades' : view.name === 'student' ? 'students' : '';
   return `<aside class="side" aria-label="القائمة الرئيسية">
     <div class="side-brand"><img src="icons/icon-192.png" alt="" width="40" height="40"><div class="grow"><b>${SCH() ? 'سجل الدرجات' : 'سجل المعلم'}</b><span>${h((SCH() ? setupNow().school || SD().meta?.name : S().teacher?.school) || '')}</span></div></div>
-    <nav>${TABS.map(([k, l, i]) => n('nav-tab', `data-t="${k}"`, i, l, tab === k)).join('')}</nav>
+    <nav>${TABS.map(([k, l, i]) => n('nav-tab', `data-t="${k}"`, '*' + i, l, tab === k)).join('')}</nav>
     ${cls.length ? `<div class="side-t">${h(curTerm()?.name || 'الصفوف')}</div><div class="side-cls">${cls.map(c => { const q = classParts(c);
       return `<button class="sn-c ${c.id === cid ? 'on' : ''}" data-a="nav-class" data-id="${c.id}">${q.tile ? `<b>${h(q.tile)}</b>` : ''}<span class="grow ellipsis">${h(q.text)}</span><small>${c.students.length}</small></button>`; }).join('')}</div>` : ''}
     <nav class="side-end">${n('go', 'data-v="risk"', 'alert', 'طلاب يحتاجون متابعة', view.name === 'risk', risk)}${n('go', 'data-v="bdays"', 'cake', 'أعياد الميلاد', view.name === 'bdays', bd)}
-      ${SCH() && ADMIN() ? n('go', 'data-v="admin"', 'school', 'إدارة المدرسة', view.name === 'admin') : ''}${n('go', 'data-v="settings"', 'gear', 'الإعدادات', view.name === 'settings')}</nav>
+      ${SCH() && ADMIN() ? n('go', 'data-v="admin"', 'school', 'إدارة المدرسة', view.name === 'admin') : ''}${n('theme-flip', '', isDark() ? 'sun' : 'moon', isDark() ? 'الوضع النهاري' : 'الوضع الليلي', false)}${n('go', 'data-v="settings"', 'gear', 'الإعدادات', view.name === 'settings')}</nav>
     <div class="side-me">${SCH() && store.me?.name ? `<b class="ellipsis">${h(store.me.name)}</b>` : ''}${syncBadge()}</div></aside>`;
 }
 
@@ -325,7 +327,7 @@ let schoolKnown = null;  // هل أُعدّ النظام؟
 function vAuth() {
   const boot = authTab === 'boot';
   const sname = store.school.meta?.name || '';
-  return `<div class="auth"><img class="logo" src="icons/icon-192.png" alt=""><h2>سجل الدرجات</h2>
+  return `<div class="auth"><div class="crew">${['محمد بن علي', 'أحمد سالم', 'خالد بن ناصر الشبلي'].map((n, i) => `<div class="av lg">${kid(n, { grad: i === 1 })}</div>`).join('')}</div><h2>سجل الدرجات</h2>
   ${sname ? `<p class="center" style="margin:-6px 0 4px;font-weight:700">${h(sname)}</p>` : ''}
   <p class="center muted" style="margin-top:0">${boot ? 'إعداد النظام لأول مرة: إنشاء حساب مدير النظام' : 'تسجيل الدخول'}</p>
   <form id="authf" onsubmit="return false">
@@ -405,6 +407,7 @@ function vHome() {
   const bar = `<div class="classbar">
     <button class="term-btn" ${SCH() ? '' : 'data-a="term-pick"'}>${icon('calendar', 16)}${h(curTerm()?.name?.replace('الفصل الدراسي', 'الفصل') || 'اختر الفصل')}</button>
     <span class="only-m">${syncBadge()}</span><span class="grow"></span>
+    <span class="only-m">${themeBtn()}</span>
     ${c ? `<button class="bar-btn" data-a="picker" aria-label="اختيار طالب عشوائي">${icon('dice', 20)}<span>اختيار عشوائي</span></button><button class="bar-btn" data-a="class-tools" aria-label="خيارات الصف">${icon('more', 20)}<span>خيارات الصف</span></button>` : ''}
   </div>`;
   const err = cloudErrorText() ? `<div class="strip err">${icon('alert', 18)}<span class="grow">${h(cloudErrorText())}</span></div>` : '';
@@ -420,21 +423,43 @@ function vHome() {
   else body = attGrid(c);
   let fab = c ? { att: ['att-add-day', 'رصد حضور يوم'], grades: ['act-add', 'نشاط أو اختبار جديد'], students: ['st-add', 'إضافة طالب'] }[tab] : null;
   if (SCH() && (tab === 'students' || (tab === 'grades' && gradeKind() === 'ca'))) fab = null;
+  // في عرض البطاقات زر الإضافة ضمن الشريط العلوي حتى لا يغطي البطاقات
+  if (fab && viewMode() === 'cards' && body.includes('class="fchip add"')) fab = null;
   return `<div class="screen">${head}${bar}${err}${strip}<main class="main">${body}</main>
     ${fab ? `<button class="fab" data-a="${fab[0]}" aria-label="${fab[1]}">${icon('plus', 26)}<span>${fab[1]}</span></button>` : ''}
-    <nav class="tabs" aria-label="أقسام السجل"><div class="in">${TABS.map(([k, l, i]) => `<button class="${tab === k ? 'on' : ''}" ${tab === k ? 'aria-current="page"' : ''} data-a="tab" data-t="${k}"><span class="ti">${icon(i, 22)}</span><span>${l}</span></button>`).join('')}</div></nav></div>`;
+    <nav class="tabs" aria-label="أقسام السجل"><div class="in">${TABS.map(([k, l, i]) => `<button class="${tab === k ? 'on' : ''}" ${tab === k ? 'aria-current="page"' : ''} data-a="tab" data-t="${k}"><span class="ti">${pic(i, 26)}</span><span>${l}</span></button>`).join('')}</div></nav></div>`;
 }
 const noStudents = () => SCH() ? empty('grad', 'لا يوجد طلاب في هذا الصف بعد.<br>' + (ADMIN() ? 'أضف الطلاب من إدارة المدرسة.' : 'يُدخل مدير النظام أسماء الطلاب.'), ADMIN() ? `<button class="btn" data-a="adm-cls-open">${icon('school', 18)} طلاب هذا الصف</button>` : '')
   : empty('grad', 'لا يوجد طلاب في هذا الصف بعد.<br>استورد الأسماء من Excel أو بالنسخ واللصق.', `<button class="btn" data-a="st-import">${icon('imp', 18)} استيراد الطلاب</button>`);
 
 // جدول الحضور: الأيام أعمدة (الأحدث أولاً) والضغط على الخانة يغيّر الحالة
 const dt2 = d => `${dayName(d)} ${parseYmd(d).getDate()}`;
+// طريقة العرض: بطاقات ملونة (الأصل) أو جدول كامل — تُحفظ على الجهاز
+const viewMode = () => LS.get('sj_vm') === 'table' ? 'table' : 'cards';
+const modeBtn = () => { const t = viewMode() === 'table'; return `<button class="bar-btn" data-a="view-mode" aria-label="${t ? 'عرض البطاقات' : 'عرض الجدول'}">${icon(t ? 'cards' : 'table', 20)}<span>${t ? 'بطاقات' : 'جدول'}</span></button>`; };
+const bar = f => `<span class="pbar"><i style="width:${(Math.max(0, Math.min(1, f)) * 100).toFixed(0)}%"></i></span>`;
+const camBtn = (s, grad = false) => { const ok = !SCH() || ADMIN(); const a = avatar(s, 'md', grad);
+  return ok ? `<button class="avb" data-a="cam" data-sid="${s.id}" aria-label="صورة ${h(s.name)}">${a}${photoOf(s.id) ? '' : `<span class="camdot">${icon('camera', 13)}</span>`}</button>` : `<div class="avb" data-a="st-open" data-sid="${s.id}">${a}</div>`; };
+
+// الحضور كبطاقات: شريط الأيام، ثم بطاقة لكل طالب وزر كبير يغيّر الحالة
+function attCards(c, days) {
+  const d = days.find(x => x.date === view.ad) || days[0]; const st = attStats(c.id); const nc = noteCounts(c.id);
+  const n = k => c.students.filter(s => d.recs[s.id] === k).length;
+  return `<div class="feed" data-keep="attc-${c.id}"><div class="gridbar"><div class="tally grow">${['P', 'A', 'L', 'E'].map(k => `<span class="at-${k}"><b>${n(k)}</b> ${ATT[k].l}</span>`).join('')}</div>${modeBtn()}</div>
+    <div class="fchips" data-keep="attd-${c.id}"><button class="fchip add" data-a="att-add-day" aria-label="رصد حضور يوم">${icon('plus', 20)}يوم</button>${days.map(x => { const on = x.date === d.date; const dt = parseYmd(x.date);
+      return `<button class="fchip day ${on ? 'on' : ''}" data-a="${on ? 'att-day' : 'att-sel'}" data-d="${x.date}" aria-pressed="${on}"><b>${dt.getDate()}</b><span>${dayName(x.date)}<small>${MONTHS[dt.getMonth()]}</small></span>${on ? icon('more', 16) : ''}</button>`; }).join('')}</div>
+    <div class="gcards">${c.students.map((s, i) => { const a = st.get(s.id); const v = d.recs[s.id]; const all = a.P + a.A + a.L + a.E; const pts = nc[s.id];
+      return `<div class="gcard k${i % 5 + 1}">${camBtn(s)}<div class="gc-m" data-a="st-open" data-sid="${s.id}"><div class="gc-n">${h(s.name)}</div>
+        <div class="gc-s">${pts ? ptsChip(pts.pts) : ''}<span>حضر ${a.P} من ${all}</span>${a.A ? `<span class="tag a">غ ${a.A}</span>` : ''}${a.L ? `<span class="tag l">م ${a.L}</span>` : ''}</div>${bar(all ? a.P / all : 0)}</div>
+        <button class="stamp at-${v || 'none'}" data-a="att-cell" data-d="${d.date}" data-sid="${s.id}" aria-label="${h(s.name)}، ${dt2(d.date)}: ${v ? ATT[v].l : 'غير مرصود'}"><b>${v ? ATT[v].s : '—'}</b><span>${v ? ATT[v].l : 'رصد'}</span></button></div>`; }).join('')}</div></div>`;
+}
 function attGrid(c) {
   if (!c.students.length) return noStudents();
   const days = attDays(c.id).reverse();
   if (!days.length) return empty('list', 'لم يُرصد أي يوم بعد.<br>اضغط <b>+</b> لرصد حضور اليوم: يُسجَّل الجميع حاضرين، ثم اضغط على خانة الغائب أو المتأخر لتغييرها.');
+  if (viewMode() === 'cards') return attCards(c, days);
   const st = attStats(c.id); const nc = noteCounts(c.id);
-  return `<div class="gwrap" data-keep="att-${c.id}"><table class="sheet"><thead><tr>
+  return `<div class="gridbar"><span class="grow small muted">كل الأيام</span>${modeBtn()}</div><div class="gwrap has-bar" data-keep="att-${c.id}"><table class="sheet"><thead><tr>
     <th class="nm hd"><div class="hd-in"><span>الطالب</span><span class="muted tiny">اضغط الخانة لتغيير الحالة</span></div></th>
     ${days.map(d => { const dt = parseYmd(d.date); return `<th class="colh" data-a="att-day" data-d="${d.date}"><span class="m">${MONTHS[dt.getMonth()]}</span><b>${dt.getDate()}</b><span class="dn">${dayName(d.date)}</span></th>`; }).join('')}
     </tr></thead><tbody>${c.students.map((s, i) => {
@@ -449,17 +474,52 @@ function attGrid(c) {
 // في وضع المدرسة: تبويب «التقويم المستمر» (أنشطة يحددها مدير النظام + المجموع) وتبويب «الأنشطة الإضافية» (يضيفها المعلم)
 const gradeKind = () => view.gk === 'ex' ? 'ex' : 'ca';
 const actsOfKind = (cid, kind) => actsOf(cid).filter(a => SCH() ? (kind === 'ca' ? a.kind === 'ca' : a.kind !== 'ca') : true);
+// زر سريع: نهاري / ليلي
+const isDark = () => document.documentElement.dataset.theme === 'dark';
+const themeBtn = (cls = 'bar-btn') => `<button class="${cls}" data-a="theme-flip" aria-label="${isDark() ? 'الوضع النهاري' : 'الوضع الليلي'}">${icon(isDark() ? 'sun' : 'moon', 20)}<span>${isDark() ? 'الوضع النهاري' : 'الوضع الليلي'}</span></button>`;
+// لون الحلقة حسب الأداء، والنجوم من 75% فأكثر
+const ringCol = f => f >= .85 ? 'g' : f >= .7 ? 'b' : f >= .5 ? 'o' : 'r';
+// بطاقة درجة: f نسبة الدرجة (null = لم تُرصد)، st حالة (غائب…)، big النص داخل الحلقة
+function scoreCard(s, i, o) {
+  const perfect = !o.st && o.perfect; let side;
+  if (o.st) side = `<span class="stamp flat st-${o.st}"><b>${GS[o.st].s}</b><span>${GS[o.st].l}</span></span>`;
+  else if (o.f == null) side = `<span class="stamp flat none"><b>${icon('plus', 20)}</b><span>رصد</span></span>`;
+  else if (perfect) side = `<span class="perf"><b dir="ltr">${o.txt}</b><em>درجة كاملة!</em></span>`;
+  else side = `<span class="score">${ring(o.f, o.big, ringCol(o.perf ?? o.f))}${o.foot || ((o.perf ?? o.f) >= .75 ? stars((o.perf ?? o.f) >= .9 ? 3 : 2, 17) : '')}</span>`;
+  return `<div class="gcard k${perfect ? 0 : i % 5 + 1} ${perfect ? 'win' : ''}">${perfect ? medal(38) : ''}${camBtn(s, perfect)}<button class="gc-b" ${o.act} aria-label="${h(s.name)}، ${h(o.sub)}: ${o.st ? GS[o.st].l : o.f == null ? 'لم تُرصد' : o.txt}"><span class="gc-m"><span class="gc-n">${h(s.name)}</span>
+    <span class="gc-s"><span class="ellipsis">${h(o.sub)}</span>${o.f != null && !perfect && !o.st ? `<span class="gc-x" dir="ltr">${o.txt}</span>` : ''}${o.pts ? ptsChip(o.pts) : ''}</span>
+    <span class="pwrap">${bar(o.st ? 0 : o.f || 0)}${perfect ? star(26) : ''}</span></span>${side}</button></div>`;
+}
+function gradeCards(c, acts, isCA, sub) {
+  const sel = acts.find(a => a.id === view.ga) || null; const nc = noteCounts(c.id);
+  const chips = `<div class="fchips" data-keep="grc-${c.id}-${isCA}">${isCA && SCH() ? '' : `<button class="fchip add" data-a="act-add" aria-label="نشاط أو اختبار جديد">${icon('plus', 20)}نشاط</button>`}<button class="fchip ${sel ? '' : 'on'}" data-a="act-sel" data-aid="" aria-pressed="${!sel}">${pic('all', 18)}كل الأنشطة</button>${acts.map(a => `<button class="fchip ${sel?.id === a.id ? 'on' : ''}" data-a="act-sel" data-aid="${a.id}" aria-pressed="${sel?.id === a.id}">${pic(picFor(a.name), 20)}${h(a.name)}</button>`).join('')}</div>`;
+  let info = '', cards;
+  if (sel) {
+    const max = Number(sel.max) || 0; const st = actStats(sel, c.students);
+    info = `<div class="actbar"><div class="grow"><b>${h(sel.name)}</b><span>من ${fmtN(max)}${sel.date ? ' · ' + fmtD(sel.date) : ''}${st.avg == null ? '' : ` · المتوسط ${fmtN(st.avg)}`}</span></div><button class="btn sm" data-a="act-open" data-aid="${sel.id}">${icon('edit', 17)} رصد سريع</button></div>`;
+    cards = c.students.map((s, i) => { const g = sel.grades[s.id]; const v = g && !g.s && g.v != null ? Number(g.v) : null; const f = v == null ? null : max ? v / max : 0;
+      return scoreCard(s, i, { f, st: g?.s, sub: sel.name, txt: `${fmtN(v)}/${fmtN(max)}`, big: f == null ? '' : Math.round(f * 100) + '%', perfect: v != null && max > 0 && v === max, pts: nc[s.id]?.pts,
+        act: `data-a="cell" data-sid="${s.id}" data-aid="${sel.id}" data-r="${i}" data-c="0"` }); });
+  } else {
+    const mx = acts.reduce((n, a) => n + (Number(a.max) || 0), 0);
+    cards = c.students.map((s, i) => { const t = totalOf(acts, s.id); const p = totalOf(acts, s.id, { countEmpty: false }); const done = t.graded === acts.length;
+      return scoreCard(s, i, { f: t.graded ? (mx ? t.sum / mx : 0) : null, perf: p.pct == null ? null : p.pct / 100, sub: isCA ? 'مجموع التقويم المستمر' : 'مجموع الأنشطة', txt: `${fmtN(t.sum)}/${fmtN(mx)}`, big: fmtN(t.sum), perfect: done && mx > 0 && t.sum === mx,
+        foot: done ? '' : `<span class="xp">رُصد ${t.graded} من ${acts.length}</span>`, pts: nc[s.id]?.pts, act: `data-a="st-open" data-sid="${s.id}"` }); });
+  }
+  return `<div class="feed" data-keep="grf-${c.id}-${isCA}">${sub}${chips}${info}<div class="gcards">${cards.join('')}</div></div>`;
+}
 function gradeGrid(c) {
   if (!c.students.length) return noStudents();
   const kind = gradeKind();
   const seg = SCH() ? `<div class="seg-tabs gk"><button class="${kind === 'ca' ? 'on' : ''}" data-a="gk" data-k="ca">التقويم المستمر</button><button class="${kind === 'ex' ? 'on' : ''}" data-a="gk" data-k="ex">الأنشطة الإضافية</button></div>` : '';
   const acts = actsOfKind(c.id, kind);
-  const sub = `<div class="gridbar">${seg || '<span class="grow"></span>'}${acts.length ? `<button class="bar-btn" data-a="grades-export" aria-label="تصدير الدرجات">${icon('download', 20)}<span>تصدير</span></button><button class="bar-btn" data-a="grades-xl" aria-label="Excel">${icon('sheet', 20)}<span>Excel</span></button>` : ''}</div>`;
+  const sub = `<div class="gridbar">${seg || '<span class="grow"></span>'}${acts.length ? `${modeBtn()}<button class="bar-btn" data-a="grades-export" aria-label="تصدير الدرجات">${icon('download', 20)}<span>تصدير</span></button><button class="bar-btn" data-a="grades-xl" aria-label="Excel">${icon('sheet', 20)}<span>Excel</span></button>` : ''}</div>`;
   if (!acts.length) return sub + (SCH() && kind === 'ca'
     ? empty('list', 'لم يحدد مدير النظام أنشطة التقويم المستمر لهذه المادة بعد.')
     : empty('clipboard', 'لا توجد أنشطة أو اختبارات بعد.<br>اضغط <b>+</b> لإضافة نشاط ثم ارصد الدرجات، أو استوردها من Excel.', `<button class="btn sec" data-a="grades-import">${icon('imp', 18)} استيراد الدرجات من Excel</button>`));
   const nc = noteCounts(c.id);
   const isCA = SCH() && kind === 'ca';
+  if (viewMode() === 'cards') return gradeCards(c, acts, isCA, sub);
   const caMax = acts.reduce((n, a) => n + (Number(a.max) || 0), 0);
   return sub + `<div class="gwrap has-bar" data-keep="gr-${c.id}-${kind}"><table class="sheet"><thead><tr>
     <th class="nm hd"><div class="hd-in"><span>الطالب</span></div></th>
@@ -487,12 +547,11 @@ function tabStudents(c) {
     <button class="btn sm ${edit ? '' : 'sec'}" data-a="st-edit-mode">${icon('sort', 18)} ${edit ? 'تم' : 'ترتيب وتعديل'}</button>
     ${edit ? '<button class="btn sm sec" data-a="st-sort-az">ترتيب أبجدي</button>' : ''}</div>`;
   if (!c.students.length) return `<div class="pad">${tb}${noStudents()}</div>`;
-  return `<div class="pad" data-keep="st-${c.id}">${tb}<div class="card tight list">${c.students.map((s, i) => {
+  return `<div class="pad" data-keep="st-${c.id}">${tb}<div class="gcards">${c.students.map((s, i) => {
     const n = nc[s.id]; const bd = bdays.get(s.id);
     const meta = [bd ? `<span class="pill bd">${icon('cake', 13)}${daysText(bd.days)}</span>` : '', n ? ptsChip(n.pts, true) : '', n?.pos ? `<span class="pill pos">${icon('thumb', 13)}${n.pos}</span>` : '', n?.imp ? `<span class="pill imp">${icon('hand', 13)}${n.imp}</span>` : ''].join('');
-    return `<div class="item"><span class="idx">${i + 1}</span>
-      ${!SCH() || ADMIN() ? `<button class="avb" data-a="cam" data-sid="${s.id}" aria-label="تصوير">${avatar(s)}${photoOf(s.id) ? '' : `<span class="camdot">${icon('camera', 12)}</span>`}</button>` : avatar(s)}
-      <div class="grow" ${edit ? '' : `data-a="st-open" data-sid="${s.id}" style="cursor:pointer"`}><div class="name wrapname">${h(s.name)}</div>${meta ? `<div class="row wrap" style="gap:4px;margin-top:2px">${meta}</div>` : ''}</div>
+    return `<div class="gcard k${i % 5 + 1} st">${camBtn(s)}
+      <div class="grow" ${edit ? '' : `data-a="st-open" data-sid="${s.id}" style="cursor:pointer"`}><div class="gc-n"><span class="no">${i + 1}</span> ${h(s.name)}</div>${meta ? `<div class="row wrap" style="gap:4px;margin-top:2px">${meta}</div>` : ''}</div>
       ${edit ? `<button class="mini-btn" data-a="st-up" data-sid="${s.id}" ${i === 0 ? 'disabled style="opacity:.3"' : ''} aria-label="أعلى">${icon('up', 18)}</button>
         <button class="mini-btn" data-a="st-down" data-sid="${s.id}" ${i === c.students.length - 1 ? 'disabled style="opacity:.3"' : ''} aria-label="أسفل">${icon('down', 18)}</button>
         <button class="mini-btn" data-a="st-edit" data-sid="${s.id}" aria-label="تعديل">${icon('edit', 18)}</button>
@@ -524,7 +583,7 @@ function vAct() {
   <div class="card tight list entry">${c.students.map((s, i) => {
     const g = a.grades[s.id] || {}; const bad = g.v != null && (Number(g.v) > max || Number(g.v) < 0);
     const dis = !!g.s;
-    return `<div class="item"><span class="idx">${i + 1}</span><div class="grow name wrapname">${h(s.name)}</div>
+    return `<div class="item"><span class="idx">${i + 1}</span>${avatar(s)}<div class="grow name wrapname">${h(s.name)}</div>
       <input class="gin ${bad ? 'bad' : ''}" data-fk="g-${s.id}" data-ch="g-in" data-sid="${s.id}" inputmode="decimal" enterkeyhint="next" autocomplete="off"
         value="${dis ? '' : h(fmtN(g.v))}" placeholder="${dis ? GS[g.s].s : '—'}" aria-label="درجة ${h(s.name)}">
       <div class="st-set" role="group" aria-label="حالة ${h(s.name)}">${['A', 'L', 'E'].map(k => `<button class="st-btn ${k} ${g.s === k ? 'on' : ''}" data-a="g-st" data-sid="${s.id}" data-s="${k}" title="${GS[k].l}" aria-label="${GS[k].l}" aria-pressed="${g.s === k}">${GS[k].s}</button>`).join('')}</div></div>`;
@@ -542,7 +601,7 @@ function vStudent() {
   const canEdit = !SCH() || ADMIN();
   return top({ title: s.name, sub: c.name, back: true, right: (SCH() && ADMIN() ? `<button class="icon-btn" data-a="adm-st-report" data-sid="${s.id}" aria-label="التقرير الشامل">${icon('file')}</button>` : '') + (canEdit ? `<button class="icon-btn" data-a="${SCH() ? 'adm-st-edit' : 'st-edit'}" data-sid="${s.id}" aria-label="تعديل">${icon('edit')}</button>` : '') }) +
   `<div class="page student"><div class="col">
-    <div class="card"><div class="profile-head">
+    <div class="card hero"><div class="profile-head">
       ${canEdit ? `<button class="avb" data-a="photo" aria-label="تغيير الصورة">${avatar(s, 'lg')}<span class="camdot lg">${icon('camera', 16)}</span></button>` : avatar(s, 'lg')}
       <div class="grow"><dl class="kv">
         <dt>تاريخ الميلاد</dt><dd>${s.birth ? `${fmtD(s.birth)} <span class="muted small">(${ageOf(s.birth)} سنة)</span>` : '<span class="muted">—</span>'}</dd>
@@ -575,8 +634,9 @@ function vStudent() {
 
     ${SCH() && acts.some(a => a.kind === 'ca') ? (() => { const ca = acts.filter(a => a.kind === 'ca'); const t = totalOf(ca, s.id); const mx = ca.reduce((n, a) => n + (Number(a.max) || 0), 0);
       return `<div class="card row" style="justify-content:space-between"><b>مجموع التقويم المستمر</b><span class="pts big zero">${fmtN(t.sum)} / ${fmtN(mx)}</span></div>`; })() : ''}
-    ${acts.length ? `<div class="sec-title"><span>الدرجات</span></div><div class="card tight list">${acts.map(a => { const v = cellView(a.grades[s.id]);
-      return `<div class="item click" data-a="cell" data-sid="${s.id}" data-aid="${a.id}"><div class="grow">${h(a.name)} <span class="muted tiny">${a.date ? fmtD(a.date) : ''}</span></div><b class="${v.c}">${h(v.t) || '—'}</b><span class="muted small">/ ${fmtN(Number(a.max))}</span></div>`; }).join('')}</div>` : ''}
+    ${acts.length ? `<div class="sec-title"><span>الدرجات</span></div><div class="acards">${acts.map((a, i) => { const v = cellView(a.grades[s.id]);
+      const g = a.grades[s.id]; const mx = Number(a.max) || 0; const f = g && !g.s && g.v != null && mx ? g.v / mx : null; const win = f === 1;
+      return `<div class="acard k${win ? 0 : i % 5 + 1}" data-a="cell" data-sid="${s.id}" data-aid="${a.id}" role="button" tabindex="0">${pic(picFor(a.name), 30)}<div class="grow"><div class="row"><b class="grow">${h(a.name)} <span class="muted tiny">${a.date ? fmtD(a.date) : ''}</span></b><span class="ac-v"><b class="${v.c}">${h(v.t) || '—'}</b><small>/ ${fmtN(mx)}</small></span></div><span class="pwrap">${bar(f || 0)}${win ? star(22) : ''}</span></div></div>`; }).join('')}</div>` : ''}
 
   </div></div>`;
 }
@@ -631,6 +691,8 @@ function vSettings() {
        <button class="mini-btn" data-a="term-rename" data-y="${y.id}" data-t="${tm.id}" aria-label="تعديل">${icon('edit', 16)}</button>
        <button class="mini-btn" data-a="term-del" data-y="${y.id}" data-t="${tm.id}" aria-label="حذف" ${anyClass(y.id, tm.id) ? 'style="opacity:.35"' : ''}>${icon('trash', 16)}</button></div>`; }).join('')}
      <button class="item click" style="width:100%;color:var(--pr-d);font-weight:700" data-a="term-add" data-y="${y.id}">${icon('plus', 18)} إضافة فصل دراسي</button></div>`).join('')}
+
+  <div class="sec-title">المظهر</div><div class="card"><div class="seg-tabs" style="margin:0">${[['light', 'نهاري'], ['dark', 'ليلي'], ['auto', 'حسب الجهاز']].map(([k, l]) => `<button class="${themeMode() === k ? 'on' : ''}" data-a="theme" data-k="${k}" aria-pressed="${themeMode() === k}">${l}</button>`).join('')}</div></div>
 
   <div class="sec-title">أعياد الميلاد</div><div class="card">${fld('التنبيه قبل عيد الميلاد بـ (عدد الأيام)', 'bdayDays', s.bdayDays ?? 3, { num: 1 })}
     <label class="check"><input type="checkbox" data-ch="bday-notify" ${s.bdayNotify ? 'checked' : ''}> إشعار على الجهاز مرة يومياً عند فتح التطبيق</label></div>
@@ -1094,6 +1156,12 @@ function pickFileCam(accept, capture) {
     if (capture) i.setAttribute('capture', capture);
     i.onchange = () => res(i.files[0] || null); i.click();
   });
+}
+// الصورة: كاميرا أو معرض، أو حذفها والعودة إلى الوجه المرسوم
+function photoMenu(sid) {
+  const items = [{ ic: 'camera', t: 'التقاط صورة بالكاميرا', fn: () => takePhoto(sid) }, { ic: 'image', t: 'اختيار صورة من المعرض', fn: () => takePhoto(sid, true) }];
+  if (photoOf(sid)) items.push({ ic: 'trash', t: 'حذف الصورة والعودة إلى الرسم', danger: true, fn: () => SCH() ? SC.setPhoto(sid, '') : store.remove('photos', sid) });
+  menu('صورة الطالب', items);
 }
 async function takePhoto(sid, fromGallery = false) {
   const f = await pickFileCam('image/*', fromGallery ? null : 'environment'); if (!f) return;
@@ -2177,7 +2245,12 @@ const A = {
     { ic: 'copy', t: 'نسخ الصف إلى فصل دراسي آخر', fn: () => copyClass(id) },
     { ic: 'edit', t: 'تعديل اسم الصف', fn: () => renameClass(id) },
     { ic: 'trash', t: 'حذف الصف', danger: true, fn: () => deleteClass(id) }])]); },
-  cam: el => takePhoto(el.dataset.sid),
+  cam: el => photoMenu(el.dataset.sid),
+  'view-mode': () => { LS.set('sj_vm', viewMode() === 'table' ? 'cards' : 'table'); render(); },
+  'att-sel': el => setView({ ad: el.dataset.d }),
+  'act-sel': el => setView({ ga: el.dataset.aid }),
+  'theme-flip': () => { LS.set('sj_theme', isDark() ? 'light' : 'dark'); applyTheme(); render(); },
+  theme: el => { LS.set('sj_theme', el.dataset.k); applyTheme(); render(); },
   'att-cell': el => {
     const c = getClass(CID()); const d = el.dataset.d, sid = el.dataset.sid; const cur = attOn(c.id, d)?.[sid];
     const next = cur ? ATT_CYCLE[(ATT_CYCLE.indexOf(cur) + 1) % ATT_CYCLE.length] : 'P';
@@ -2191,6 +2264,7 @@ const A = {
       if (attOn(c.id, d)) { toast('هذا اليوم مرصود بالفعل'); return; }
     }
     store.patch('attendance', attKey(c.id, d), { classId: c.id, m: d.slice(0, 7), days: { [d.slice(8)]: Object.fromEntries(c.students.map(s => [s.id, 'P'])) } });
+    view.ad = d; render();
     toast(`أُضيف ${dayName(d)} ${fmtD(d)} — الكل حاضر، اضغط الخانة للتغيير`, { ms: 3500 });
   },
   'att-day': el => attDayMenu(CID(), el.dataset.d),
@@ -2255,11 +2329,7 @@ const A = {
   'class-del': () => deleteClass(CID()),
   'class-risk': () => nav({ name: 'risk' }),
   // ملف الطالب
-  photo: () => {
-    const sid = view.sid; const items = [{ ic: 'camera', t: 'التقاط صورة بالكاميرا', fn: () => takePhoto(sid) }, { ic: 'image', t: 'اختيار من المعرض', fn: () => takePhoto(sid, true) }];
-    if (photoOf(sid)) items.push({ ic: 'trash', t: 'حذف الصورة', danger: true, fn: () => SCH() ? SC.setPhoto(sid, '') : store.remove('photos', sid) });
-    menu('صورة الطالب', items);
-  },
+  photo: () => photoMenu(view.sid),
   'wa-free': () => { const s = studentOf(getClass(view.cid), view.sid); waOpen(s.phone, `السلام عليكم ورحمة الله، ولي أمر الطالب ${s.name} المحترم، `); },
   'note-add': el => { const t = tplItems(el.dataset.type)[+el.dataset.i]; const ovEl = $('#pf-ov'); const ov = num(ovEl?.value);
     if (t) { addNote(view.cid, view.sid, el.dataset.type, t.t, ov ?? t.p); if (ovEl) ovEl.value = ''; } },
@@ -2383,6 +2453,14 @@ store.onChange = () => {
   if (!autoBkChecked) setTimeout(maybeAutoBackup, 3000);
 };
 // التحديثات: نتحقق عند الفتح وعند العودة إلى التطبيق، ونعرض زر «تحديث» دون مقاطعة المعلم
+// المظهر: ملوّن فاتح (الأصل)، أو داكن، أو حسب إعداد الجهاز — يُحفظ على هذا الجهاز فقط
+const themeMode = () => LS.get('sj_theme') || 'light';
+function applyTheme() {
+  const dark = themeMode() === 'dark' || (themeMode() === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = dark ? '#161a2b' : '#f4f8fd';
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
 function watchUpdates() {
   if (!('serviceWorker' in navigator) || !location.protocol.startsWith('http')) return;
   const had = !!navigator.serviceWorker.controller; let last = Date.now();
@@ -2396,6 +2474,7 @@ function watchUpdates() {
   });
 }
 async function boot() {
+  applyTheme(); document.body.insertAdjacentHTML('afterbegin', DEFS);
   watchUpdates();
   hreplace({ root: true }); hpush({ v: view });
   render();
