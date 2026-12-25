@@ -1729,7 +1729,7 @@ async function gradesImport(cid) {
   const byName = new Map(acts.map(a => [normNm(a.name), a]));
   const cols = []; const newCols = []; const skipped = [];
   head.forEach((v, j) => {
-    if (j === nameCol || String(v).trim() === '' || /^(م|#|رقم|المجموع|النسبة|total)/i.test(String(v).trim())) return;
+    if (j === nameCol || String(v).trim() === '' || /^(م$|#|رقم|المجموع|النسبة|total)/i.test(String(v).trim())) return;
     const p = parseActHead(v);
     const byId = idActs && head === rows[hr] && idActs[j - 2] && acts.find(a => a.id === idActs[j - 2]) && normNm(acts.find(a => a.id === idActs[j - 2]).name) === normNm(p.name) ? acts.find(a => a.id === idActs[j - 2]) : null;
     const a = byId || byName.get(normNm(p.name));
